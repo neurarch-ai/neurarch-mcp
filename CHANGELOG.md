@@ -6,6 +6,16 @@ All notable changes to `neurarch-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-11-28
+
+### Changed
+- The serving checks (`check_serving`, `precheck_serving`) know vLLM 0.34.0 and later: the default
+  block size is 64, and with the extensible KV cache on (the default) the cache
+  is sized after warmup from measured memory, so a launch inside that slack is a
+  warning rather than a block and the KV figure says it is the earlier estimate
+  (neurarch #569).
+- The README and the package description lead with the release gate (#71).
+
 ## [0.22.0] - 2026-11-26
 
 ### Added
