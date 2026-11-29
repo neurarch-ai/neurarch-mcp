@@ -15601,7 +15601,9 @@ var BOOL_FLAGS = /* @__PURE__ */ new Set([
   "--embedding",
   "--embeddings",
   "--async-scheduling",
-  "--skip-mm-profiling"
+  "--skip-mm-profiling",
+  "--enable-extensible-kv-cache",
+  "--no-enable-extensible-kv-cache"
 ]);
 function parseServeCommand(cmd, engineHint) {
   const tokens = Array.isArray(cmd) ? cmd : tokenizeCommand(cmd);
@@ -16022,7 +16024,9 @@ function vllmVersionDefaults(version, card, pp) {
     maxNumSeqs: big || huge ? 1024 : 256,
     inFlightBatches: v26 ? pp > 1 ? pp : 2 : 1,
     printsTokensAs: vAtLeast(version, [0, 21, 0]) ? "concurrency" : "blocks",
-    linearRecurrentAlign: vAtLeast(version, [0, 15, 0])
+    linearRecurrentAlign: vAtLeast(version, [0, 15, 0]),
+    extensibleKv: vAtLeast(version, [0, 34, 0]),
+    defaultBlockSize: vAtLeast(version, [0, 34, 0]) ? 64 : null
   };
 }
 function textConfigOf(c) {
@@ -16597,10 +16601,12 @@ function engineMemory(x) {
     const reserve = vllmNonKvReserve(x.config, { weightsGib, tp: x.tp, pp: x.pp, maxNumSeqs: mns, maxNumBatchedTokens: mnbt, cudaGraphsCounted: D.cudaGraphsCounted, enforceEager: !!args.enforceEager, actBytes: x.actBytes, nvlink: card.nvlinkGBs > 0, encoder, cudaGraph });
     const reserveGib = reserve.reduce((s, r) => s + r.gib, 0);
     const kvBudget = kvFixed ?? requested - reserveGib;
+    const sizedAfterWarmup = D.extensibleKv && kvFixed == null && !(args.flags ?? []).includes("--no-enable-extensible-kv-cache");
+    const likelyMore = sizedAfterWarmup && args.gpuMemoryUtilization == null;
     const capOf = (len) => vllmKvCapacity(stage, {
       budgetBytes: Math.max(0, kvBudget) * GiB,
       maxModelLen: len,
-      blockSize: args.blockSize,
+      blockSize: args.blockSize ?? D.defaultBlockSize ?? void 0,
       inFlightTokens: D.inFlightBatches * mnbt,
       printsTokensAs: D.printsTokensAs,
       encoderTokens: mnbt,
@@ -16627,6 +16633,17 @@ function engineMemory(x) {
         ...encoder ? encoder.notes : x.config.audio_config || x.config.vision_config && !args.skipMmProfiling && args.limitMmPerPrompt?.image !== 0 ? ["the multimodal encoder's profiling run for this architecture (vLLM profiles the vision / audio tower too; sized here for gemma-3 and Qwen2/2.5/3-VL images only, so on this model the activation here is low)"] : []
       ]
     };
+    if (sizedAfterWarmup) {
+      findings.push({
+        rule: "kv-sized-after-warmup",
+        area: "memory",
+        severity: "info",
+        title: `${x.versionLabel ?? "vLLM 0.34.0 and later"} sizes the KV cache after warmup from measured memory; the figures here are the earlier estimate`,
+        detail: likelyMore ? `From 0.34.0 the extensible KV cache is on by default: the cache is committed after CUDA graph capture and warmup from the memory actually free, less a measured reserve and a margin, and gpu_memory_utilization defaults to 1.0. This estimate still holds back 8% of the card (${gib(total.gib)} x ${util}). Upstream measured 4 to 10% more KV tokens than that on eight models on GB200, so expect the engine's own log to show more than the number here. Nothing in this check has been fitted to a 0.34 log.` : `From 0.34.0 the extensible KV cache is on by default: the cache is committed after CUDA graph capture and warmup from the memory actually free, less a measured reserve and a margin. With an explicit --gpu-memory-utilization, upstream measured 1 to 4% fewer KV tokens than the earlier sizing gave, because the new path subtracts the CUDA graph and warmup memory it measured. Nothing in this check has been fitted to a 0.34 log.`,
+        fix: "",
+        source: "https://github.com/vllm-project/vllm/pull/56492"
+      });
+    }
     if (used > 0) {
       checked.push("memory-in-use");
       if (total.gib - used < requested) {
@@ -16657,10 +16674,11 @@ function engineMemory(x) {
     }
     if (kvBudget <= 0) {
       const weightsOnly = weightsGib >= requested;
+      const insideSlack = likelyMore && !weightsOnly && total.gib - reserveGib > 0;
       findings.push({
         rule: weightsOnly ? "weights-over-budget" : "no-kv-memory",
         area: "memory",
-        severity: "block",
+        severity: insideSlack ? "warn" : "block",
         title: weightsOnly ? `Weights alone are ${gib(weightsGib)} per GPU${x.shareWord}, over the ${gib(requested)} budget` : `Weights plus vLLM's own reserve leave no memory for the KV cache`,
         detail: `Budget = ${budgetWord}. Out of it: ${reserveWord}. vLLM refuses at startup ("No available memory for the cache blocks. Try increasing \`gpu_memory_utilization\`").`,
         fix: "Raise TP (or PP), quantize the weights, raise --gpu-memory-utilization, or use a larger card.",
@@ -16674,10 +16692,11 @@ function engineMemory(x) {
         if (c && c.maxConcurrency >= 1) lo = mid;
         else hi = mid - 1;
       }
+      const insideBand = likelyMore && perSeqBytes / GiB <= kvBudget * 1.1;
       findings.push({
         rule: "kv-under-one-sequence",
         area: "memory",
-        severity: "block",
+        severity: insideBand ? "warn" : "block",
         title: `One ${servedLen}-token request needs ${gib(perSeqBytes / GiB)} of KV per GPU; vLLM would have ${gib(kvBudget)}`,
         detail: `Budget = ${budgetWord}; out of it ${reserveWord}. vLLM refuses at startup ("To serve at least one request with the model's max seq len (${servedLen}), (${(perSeqBytes / GiB).toFixed(2)} GiB KV cache is needed, which is larger than the available KV cache memory (${kvBudget.toFixed(2)} GiB). Based on the available memory, the estimated maximum model length is ${lo}.").`,
         fix: `Serve at most ~${lo} tokens, raise --gpu-memory-utilization, use an fp8 KV cache (--kv-cache-dtype fp8), or raise TP.`,
@@ -16982,7 +17001,9 @@ function checkServeConfig(input) {
   if (!lc && !givenVersion) defaultsAssumed.push(`${versionLabel} (no --${engine}-version given; the newest release the tables were read from)`);
   const vllmDefaults = engine === "vllm" && card && ver ? vllmVersionDefaults(ver, card, pp) : null;
   if (vllmDefaults) {
-    if (args.gpuMemoryUtilization == null) defaultsAssumed.push(`gpu_memory_utilization ${vllmDefaults.gpuMemoryUtilization} (vLLM ${vllmDefaults.gpuMemoryUtilization === 0.92 ? ">= 0.20.0" : "< 0.20.0"} default)`);
+    const sizedLater = vllmDefaults.extensibleKv && args.kvCacheMemoryBytes == null && !(args.flags ?? []).includes("--no-enable-extensible-kv-cache");
+    if (args.gpuMemoryUtilization == null) defaultsAssumed.push(sizedLater ? `gpu_memory_utilization ${vllmDefaults.gpuMemoryUtilization}, the sizing before 0.34.0 (vLLM >= 0.34.0 defaults to 1.0 and sizes the KV cache after warmup; expect more than this estimate)` : `gpu_memory_utilization ${vllmDefaults.gpuMemoryUtilization} (vLLM ${vllmDefaults.gpuMemoryUtilization === 0.92 ? ">= 0.20.0" : "< 0.20.0"} default)`);
+    if (args.blockSize == null && vllmDefaults.defaultBlockSize != null) defaultsAssumed.push(`block size ${vllmDefaults.defaultBlockSize} (vLLM >= 0.34.0 default; 16 before)`);
     defaultsAssumed.push(`CUDA graph memory ${vllmDefaults.cudaGraphsCounted ? args.enforceEager ? "none (--enforce-eager)" : "taken from the KV budget (vLLM >= 0.20.0)" : "not taken from the KV budget (vLLM < 0.20.0)"}`);
     if (args.maxNumBatchedTokens == null) defaultsAssumed.push(`max_num_batched_tokens ${vllmDefaults.maxNumBatchedTokens} (vllm serve default on ${card.label})`);
     if (args.maxNumSeqs == null) defaultsAssumed.push(`max_num_seqs ${vllmDefaults.maxNumSeqs} (vllm serve default on ${card.label})`);
