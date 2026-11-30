@@ -6,6 +6,17 @@ All notable changes to `neurarch-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-11-30
+
+### Changed
+- `check_serving_config` reads the environment a launch runs with, set on the
+  launch line (`CUDA_VISIBLE_DEVICES=0,1 vllm serve ...`, `env ... python -m
+  sglang.launch_server ...`) or exported before it. `CUDA_VISIBLE_DEVICES` is
+  the GPU count the process sees; an engine variable the check does not model
+  is named in the report instead of being ignored (neurarch #675).
+- The vendored plan bundle is rebuilt from neurarch main, which also brings the
+  serving coverage from neurarch #663 (#73).
+
 ## [0.22.1] - 2026-11-28
 
 ### Changed
