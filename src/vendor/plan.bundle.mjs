@@ -5408,6 +5408,18 @@ function prefillSeconds(promptTokens, flopsPerToken, gpu, computeUtilization = 0
   return c > 0 ? promptTokens * flopsPerToken / c : 0;
 }
 
+// src/utils/trainCost.ts
+var GPU_CATALOG = {
+  "T4": { hourlyUsd: 0.54, speedFactor: 0.55, label: "T4 (16 GB)" },
+  "L4": { hourlyUsd: 0.74, speedFactor: 0.8, label: "L4 (24 GB)" },
+  "A10G": { hourlyUsd: 0.99, speedFactor: 1, label: "A10G (24 GB)" },
+  "L40S": { hourlyUsd: 1.99, speedFactor: 2.5, label: "L40S (48 GB)" },
+  "A100-40GB": { hourlyUsd: 2.19, speedFactor: 2.2, label: "A100 (40 GB)" },
+  "A100-80GB": { hourlyUsd: 2.69, speedFactor: 2.4, label: "A100 (80 GB)" },
+  "H100": { hourlyUsd: 4.29, speedFactor: 4.5, label: "H100 (80 GB)" },
+  "H200": { hourlyUsd: 4.99, speedFactor: 5.5, label: "H200 (141 GB)" }
+};
+
 // src/utils/requiredParams.ts
 var PARAM_ALIASES = {
   numEmbeddings: ["vocabSize"],
@@ -5908,13 +5920,13 @@ function dataSpecInputShapes(d) {
 }
 var PREFLIGHT_FIT_HEADROOM = 1.15;
 var PREFLIGHT_GPUS = [
-  { name: "T4 (16GB)", gb: 16, hourly: 0.59, speed: 0.55, hwId: "t4" },
-  { name: "L4 (24GB)", gb: 24, hourly: 0.8, speed: 0.8, hwId: "l4" },
-  { name: "A10G (24GB)", gb: 24, hourly: 1.1, speed: 1, hwId: "a10g" },
-  { name: "L40S (48GB)", gb: 48, hourly: 1.95, speed: 2.5, hwId: "l40s" },
-  { name: "A100 (40GB)", gb: 40, hourly: 2.1, speed: 2.2, hwId: "a100-40g" },
-  { name: "A100 (80GB)", gb: 80, hourly: 2.5, speed: 2.4, hwId: "a100-80g" },
-  { name: "H100 (80GB)", gb: 80, hourly: 3.95, speed: 4.5, hwId: "h100-sxm" }
+  { name: "T4 (16GB)", gb: 16, hourly: GPU_CATALOG["T4"].hourlyUsd, speed: 0.55, hwId: "t4" },
+  { name: "L4 (24GB)", gb: 24, hourly: GPU_CATALOG["L4"].hourlyUsd, speed: 0.8, hwId: "l4" },
+  { name: "A10G (24GB)", gb: 24, hourly: GPU_CATALOG["A10G"].hourlyUsd, speed: 1, hwId: "a10g" },
+  { name: "L40S (48GB)", gb: 48, hourly: GPU_CATALOG["L40S"].hourlyUsd, speed: 2.5, hwId: "l40s" },
+  { name: "A100 (40GB)", gb: 40, hourly: GPU_CATALOG["A100-40GB"].hourlyUsd, speed: 2.2, hwId: "a100-40g" },
+  { name: "A100 (80GB)", gb: 80, hourly: GPU_CATALOG["A100-80GB"].hourlyUsd, speed: 2.4, hwId: "a100-80g" },
+  { name: "H100 (80GB)", gb: 80, hourly: GPU_CATALOG["H100"].hourlyUsd, speed: 4.5, hwId: "h100-sxm" }
 ];
 var ASSUMED_MFU = 0.35;
 function categoryForAdvisor(cat) {
@@ -10427,7 +10439,7 @@ function invNorm(p) {
   const q = p - 0.5, r = q * q;
   return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
 }
-function seqImbalance(hist, ranks, perRank, a, b, seed = 7) {
+function seqImbalance(hist, ranks, perRank2, a, b, seed = 7) {
   const total = hist.reduce((s, h) => s + h.count, 0);
   const lens = hist.map((h) => h.len);
   const cdf = [];
@@ -10440,9 +10452,9 @@ function seqImbalance(hist, ranks, perRank, a, b, seed = 7) {
   const meanLen = hist.reduce((s, h) => s + h.len * h.count, 0) / total;
   const meanW = hist.reduce((s, h) => s + work(h.len) * h.count, 0) / total;
   const varW = hist.reduce((s, h) => s + (work(h.len) - meanW) ** 2 * h.count, 0) / total;
-  const budget = perRank * meanLen;
+  const budget = perRank2 * meanLen;
   if (ranks <= 1) return { expectedMaxOverMean: 1, packedEstimate: 1, method: "monte-carlo" };
-  const draws = ranks * perRank;
+  const draws = ranks * perRank2;
   if (draws <= 4e4) {
     const rnd = mulberry32(seed);
     const sample = () => {
@@ -10457,7 +10469,7 @@ function seqImbalance(hist, ranks, perRank, a, b, seed = 7) {
       let mx = 0, sm = 0, pmx = 0, psm = 0;
       for (let r = 0; r < ranks; r++) {
         let w = 0;
-        for (let k = 0; k < perRank; k++) w += work(sample());
+        for (let k = 0; k < perRank2; k++) w += work(sample());
         mx = Math.max(mx, w);
         sm += w;
         let left = budget, q = 0;
@@ -10476,8 +10488,8 @@ function seqImbalance(hist, ranks, perRank, a, b, seed = 7) {
     return { expectedMaxOverMean: sumRatio / trials, packedEstimate: sumPacked / trials, method: "monte-carlo" };
   }
   const z = invNorm((ranks - 0.375) / (ranks + 0.25));
-  const mean = perRank * meanW;
-  const ratio = 1 + z * Math.sqrt(perRank * varW) / mean;
+  const mean = perRank2 * meanW;
+  const ratio = 1 + z * Math.sqrt(perRank2 * varW) / mean;
   const meanL2 = hist.reduce((s, h) => s + h.len * h.len * h.count, 0) / total;
   const varL2 = hist.reduce((s, h) => s + (h.len * h.len - meanL2) ** 2 * h.count, 0) / total;
   const docs = budget / meanLen;
@@ -11120,9 +11132,9 @@ function renderLayoutText(r, name = "model") {
 
 // node_modules/@huggingface/jinja/dist/index.js
 var __defProp = Object.defineProperty;
-var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
-var __publicField = (obj, key, value) => {
-  __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
+var __defNormalProp = (obj2, key, value) => key in obj2 ? __defProp(obj2, key, { enumerable: true, configurable: true, writable: true, value }) : obj2[key] = value;
+var __publicField = (obj2, key, value) => {
+  __defNormalProp(obj2, typeof key !== "symbol" ? key + "" : key, value);
   return value;
 };
 var TOKEN_TYPES = Object.freeze({
@@ -14260,12 +14272,12 @@ function formatExpression(node) {
     }
     case "MemberExpression": {
       const n2 = node;
-      const obj = formatOperand(n2.object, PRECEDENCE.ATOM);
+      const obj2 = formatOperand(n2.object, PRECEDENCE.ATOM);
       let prop = formatExpression(n2.property);
       if (!n2.computed && n2.property.type !== "Identifier" && n2.property.type !== "IntegerLiteral") {
         prop = `(${prop})`;
       }
-      return n2.computed ? `${obj}[${prop}]` : `${obj}.${prop}`;
+      return n2.computed ? `${obj2}[${prop}]` : `${obj2}.${prop}`;
     }
     case "FilterExpression": {
       const n2 = node;
@@ -15388,6 +15400,174 @@ function visibleGpus(effects) {
   return e ? e.value.split(",").map((s) => s.trim()).filter(Boolean).length : void 0;
 }
 
+// src/utils/quantGroupSplit.ts
+var posInt3 = (v) => typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
+var obj = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
+var strs = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+var TOWER = /vision|visual|vit\b|image|audio|speech|whisper|mm_projector|multi_modal|embed_vision|patch_embed|siglip|perceiver/i;
+var notTower = (xs) => xs.filter((x) => !TOWER.test(x));
+function quantGroupingOf(config, textConfig) {
+  const qc = obj(config?.quantization_config) ?? obj(config?.compression_config) ?? obj(textConfig?.quantization_config);
+  if (!qc) return { kind: "none" };
+  const method = String(qc.quant_method ?? "").toLowerCase();
+  const inner = obj(qc.quantization);
+  const producer = obj(qc.producer)?.name;
+  if (producer === "modelopt" || method.startsWith("modelopt")) {
+    const src = inner ?? qc;
+    const algo = String(src.quant_algo ?? qc.quant_algo ?? "").toUpperCase();
+    if (algo !== "NVFP4") return { kind: "none" };
+    const g = posInt3(src.group_size ?? qc.group_size);
+    if (g == null) return { kind: "unreadable", reason: "the ModelOpt NVFP4 config states no group_size." };
+    return { kind: "grouped", g: {
+      label: `ModelOpt NVFP4 (group_size ${g})`,
+      groupK: g,
+      blockN: null,
+      readFrom: `quantization_config${inner ? ".quantization" : ""}.group_size`,
+      intGroup: false,
+      fp4: true,
+      exclude: notTower([...strs(src.exclude_modules), ...strs(qc.exclude_modules), ...strs(qc.ignore)])
+    } };
+  }
+  if (method === "compressed-tensors") {
+    const groups = Object.entries(obj(qc.config_groups) ?? {}).map(([k, v]) => [k, obj(v)]).filter(([, v]) => v && obj(v.weights));
+    if (!groups.length) return { kind: "none" };
+    const sig = (w) => JSON.stringify([w.strategy, w.group_size, w.block_structure, w.num_bits, w.type]);
+    const first = obj(groups[0][1].weights);
+    if (groups.some(([, v]) => sig(obj(v.weights)) !== sig(first))) return { kind: "unreadable", reason: `the checkpoint has ${groups.length} config_groups with different weight schemes, and which layers each targets is not resolved here.` };
+    const targets = groups.flatMap(([, v]) => strs(v.targets));
+    const strategy = String(first.strategy ?? "").toLowerCase();
+    if (strategy !== "group" && strategy !== "tensor_group" && strategy !== "block") return { kind: "none" };
+    if (!targets.includes("Linear")) return { kind: "unreadable", reason: `config_groups target ${targets.length ? targets.map((t) => `"${t}"`).join(", ") : "nothing"} rather than every Linear, and which layers that selects is not resolved here.` };
+    const fp = first.type === "float";
+    const bits = posInt3(first.num_bits);
+    const fp4 = fp && bits === 4;
+    const name = fp4 ? posInt3(first.group_size) === 16 ? "NVFP4" : "FP4" : fp && bits === 8 ? "FP8" : `W${bits ?? "?"}`;
+    const exclude = notTower(strs(qc.ignore));
+    if (strategy === "block") {
+      const bs = Array.isArray(first.block_structure) ? first.block_structure.map(posInt3) : [];
+      if (bs.length !== 2 || bs[0] == null || bs[1] == null) return { kind: "unreadable", reason: 'weights.strategy is "block" with no two-number block_structure.' };
+      return { kind: "grouped", g: { label: `compressed-tensors ${name} (block ${bs[0]}x${bs[1]})`, groupK: bs[1], blockN: bs[0], readFrom: "quantization_config.config_groups[*].weights.block_structure", intGroup: false, fp4, exclude } };
+    }
+    const g = posInt3(first.group_size);
+    if (g == null) return { kind: "unreadable", reason: `weights.strategy is "${strategy}" with no positive group_size.` };
+    return { kind: "grouped", g: { label: `compressed-tensors ${name} (${strategy}, group_size ${g})`, groupK: g, blockN: null, readFrom: "quantization_config.config_groups[*].weights.group_size", intGroup: !fp, fp4, exclude } };
+  }
+  if (/^(awq|gptq|awq_marlin|gptq_marlin)$/.test(method)) {
+    const g = typeof qc.group_size === "number" ? qc.group_size : null;
+    if (g === -1) return { kind: "none" };
+    if (posInt3(g) == null) return { kind: "unreadable", reason: `the ${method} config states no group_size.` };
+    if (obj(qc.dynamic) && Object.keys(obj(qc.dynamic)).length) return { kind: "unreadable", reason: 'the GPTQ config carries per-module "dynamic" overrides, and which layers they change is not resolved here.' };
+    const base = method.replace("_marlin", "").toUpperCase();
+    return { kind: "grouped", g: {
+      label: `${base} (group_size ${g})`,
+      groupK: g,
+      blockN: null,
+      readFrom: "quantization_config.group_size",
+      intGroup: true,
+      fp4: false,
+      exclude: notTower([...strs(qc.modules_to_not_convert), ...strs(qc.ignored_layers)])
+    } };
+  }
+  if (Array.isArray(qc.weight_block_size)) {
+    const bs = qc.weight_block_size.map(posInt3);
+    if (bs.length !== 2 || bs[0] == null || bs[1] == null) return { kind: "unreadable", reason: "weight_block_size is not two positive numbers." };
+    return { kind: "grouped", g: {
+      label: `${method || "fp8"} block quant (weight_block_size [${bs[0]}, ${bs[1]}])`,
+      groupK: bs[1],
+      blockN: bs[0],
+      readFrom: "quantization_config.weight_block_size",
+      intGroup: false,
+      fp4: false,
+      exclude: notTower([...strs(qc.ignored_layers), ...strs(qc.modules_to_not_convert)])
+    } };
+  }
+  return { kind: "none" };
+}
+var CANDIDATES = {
+  "o_proj": ["self_attn.o_proj", "self_attn.dense", "self_attn.out_proj", "attn.o_proj", "attention.o_proj", "attention.wo", "mixer.o_proj"],
+  "down_proj": ["mlp.down_proj", "mlp.fc2", "mlp.c_proj", "feed_forward.w2", "feed_forward.down_proj", "mixer.down_proj"],
+  "experts.down_proj": ["mlp.experts.0.down_proj", "mlp.experts.down_proj", "block_sparse_moe.experts.0.w2", "feed_forward.experts.0.w2", "feed_forward.experts.down_proj", "mixer.experts.0.down_proj", "moe.experts.0.down_proj", "experts.0.down_proj", "experts.down_proj"],
+  "shared_expert.down_proj": ["mlp.shared_expert.down_proj", "mlp.shared_experts.down_proj", "mixer.shared_experts.down_proj", "feed_forward.shared_expert.down_proj"]
+};
+var globRe = (p) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+function excludesTouching(kind, exclude) {
+  const cands = (CANDIDATES[kind] ?? []).map((c) => c.replace(/\.0\./g, ".N."));
+  return exclude.filter((e) => {
+    if (e.startsWith("re:")) {
+      let re;
+      try {
+        re = new RegExp(e.slice(3));
+      } catch {
+        return true;
+      }
+      return cands.some((c) => re.test(`model.layers.0.${c.replace(/\.N\./g, ".0.")}`));
+    }
+    if (/(^|\.)layers(\.(\d+|\*))?$/.test(e)) return true;
+    const p = e.replace(/^.*?layers\.(\d+|\*)\./, "").replace(/\.\d+\./g, ".N.").replace(/\.\d+$/, ".N");
+    if (!p) return false;
+    return cands.some((c) => c === p || c.startsWith(`${p}.`) || c.endsWith(`.${p}`) || c.includes(p) || /[*?]/.test(p) && globRe(p).test(c));
+  });
+}
+function quantSplitsOf(tc, g, opts = {}) {
+  const splits = [];
+  const unread = [];
+  const heads = posInt3(tc.num_attention_heads) ?? posInt3(tc.n_head);
+  const hidden = posInt3(tc.hidden_size) ?? posInt3(tc.d_model);
+  const mla = posInt3(tc.kv_lora_rank) != null;
+  const headDim = posInt3(tc.head_dim) ?? (heads && hidden && hidden % heads === 0 ? hidden / heads : null);
+  const experts = posInt3(tc.num_experts) ?? posInt3(tc.num_local_experts) ?? posInt3(tc.n_routed_experts);
+  const inter = posInt3(tc.intermediate_size) ?? posInt3(tc.ffn_dim);
+  const moeInter = posInt3(tc.moe_intermediate_size);
+  const add = (s) => splits.push({ ...s, width: s.units * s.unitWidth });
+  if (heads != null) {
+    const vDim = posInt3(tc.v_head_dim) ?? (mla ? null : headDim);
+    const oShapes = [[heads, vDim], [heads, posInt3(tc.global_head_dim)]];
+    if (posInt3(tc.swa_num_attention_heads) != null) oShapes.push([posInt3(tc.swa_num_attention_heads), posInt3(tc.swa_v_head_dim) ?? posInt3(tc.swa_head_dim)]);
+    const seen = /* @__PURE__ */ new Set();
+    for (const [h, d] of oShapes) {
+      if (h == null || d == null || seen.has(`${h}x${d}`)) continue;
+      seen.add(`${h}x${d}`);
+      add({ layer: "o_proj", units: h, unitWidth: d, axis: "input", multiple: g.groupK });
+    }
+    if (vDim == null) unread.push({ layer: "o_proj", reason: mla ? "an MLA config with no v_head_dim." : "no head_dim, and hidden_size does not divide by the heads." });
+  }
+  const ffn = (layer, units, expert = false) => {
+    add({ layer: `${layer}down_proj`, units, unitWidth: 1, axis: "input", multiple: g.groupK, expert });
+  };
+  if (experts == null) {
+    if (inter != null) ffn("", inter);
+  } else {
+    const expertW = moeInter ?? inter;
+    if (expertW != null && !opts.expertParallel && !g.intGroup) ffn("experts.", expertW, true);
+    const shared = posInt3(tc.shared_expert_intermediate_size) ?? posInt3(tc.moe_shared_expert_intermediate_size) ?? (posInt3(tc.n_shared_experts) && moeInter ? posInt3(tc.n_shared_experts) * moeInter : null);
+    if (shared != null) ffn("shared_expert.", shared);
+    if (moeInter != null && inter != null && inter !== moeInter) {
+      const denseLayers = tc.enable_moe_block === true || (posInt3(tc.first_k_dense_replace) ?? 0) > 0 || Array.isArray(tc.mlp_only_layers) && tc.mlp_only_layers.length > 0 || (posInt3(tc.decoder_sparse_step) ?? 1) > 1;
+      if (denseLayers) ffn("", inter);
+      else unread.push({
+        layer: "down_proj",
+        reason: `intermediate_size ${inter} differs from moe_intermediate_size ${moeInter}, and the config does not say which layers, if any, are dense.`,
+        split: { layer: "down_proj", units: inter, unitWidth: 1, width: inter, axis: "input", multiple: g.groupK }
+      });
+    }
+  }
+  return { splits, unread };
+}
+var kindOf = (layer) => layer;
+function certainSplits(r, g) {
+  return r.splits.filter((s) => !excludesTouching(kindOf(s.layer), g.exclude).length);
+}
+function perRank(s, tp) {
+  if (s.units % tp === 0) return s.units / tp * s.unitWidth;
+  return null;
+}
+function splitBreaks(s, tp) {
+  if (tp <= 1) return false;
+  if (s.axis === "input" && s.multiple >= s.width) return false;
+  const w = perRank(s, tp);
+  return w != null && w % s.multiple !== 0;
+}
+
 // src/utils/serveConfigCheck.ts
 var SERVE_VALIDATION = {
   llmdRuns: 16,
@@ -15677,7 +15857,7 @@ var num6 = (v) => {
   const n2 = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
   return Number.isFinite(n2) ? n2 : null;
 };
-var posInt3 = (v) => {
+var posInt4 = (v) => {
   const n2 = num6(v);
   return n2 != null && Number.isInteger(n2) && n2 > 0 ? n2 : null;
 };
@@ -15777,7 +15957,7 @@ function parseServeCommand(cmd, engineHint) {
     return false;
   });
   const args = {};
-  const setNum = (k, v, reader = posInt3) => {
+  const setNum = (k, v, reader = posInt4) => {
     if (v == null) return;
     const n2 = reader(v);
     if (n2 != null) args[k] = n2;
@@ -15798,7 +15978,7 @@ function parseServeCommand(cmd, engineHint) {
       const hfo = parseJsonObject(get("--hf-overrides"));
       if (rope) args.ropeScaling = rope;
       if (hfo?.rope_scaling && typeof hfo.rope_scaling === "object") args.ropeScaling = hfo.rope_scaling;
-      if (hfo && posInt3(hfo.max_position_embeddings) != null) args.maxPositionOverride = posInt3(hfo.max_position_embeddings);
+      if (hfo && posInt4(hfo.max_position_embeddings) != null) args.maxPositionOverride = posInt4(hfo.max_position_embeddings);
       args.generationConfigMode = get("--generation-config");
       const ogc = parseJsonObject(get("--override-generation-config"));
       if (ogc) args.samplerFlags = readSampler(ogc);
@@ -15829,11 +16009,11 @@ function parseServeCommand(cmd, engineHint) {
       const cc = parseJsonObject(get("--compilation-config", "-cc", "-O"));
       if (cc) {
         if (Array.isArray(cc.cudagraph_capture_sizes)) args.cudagraphCaptureSizes = cc.cudagraph_capture_sizes.map(Number).filter((n2) => Number.isInteger(n2) && n2 > 0);
-        if (posInt3(cc.max_cudagraph_capture_size) != null) args.maxCudagraphCaptureSize = posInt3(cc.max_cudagraph_capture_size);
+        if (posInt4(cc.max_cudagraph_capture_size) != null) args.maxCudagraphCaptureSize = posInt4(cc.max_cudagraph_capture_size);
         if (cc.cudagraph_mode != null) args.cudagraphMode = String(cc.cudagraph_mode).toUpperCase();
       }
       const spec = parseJsonObject(get("--speculative-config"));
-      if (spec && posInt3(spec.num_speculative_tokens) != null) args.numSpeculativeTokens = posInt3(spec.num_speculative_tokens);
+      if (spec && posInt4(spec.num_speculative_tokens) != null) args.numSpeculativeTokens = posInt4(spec.num_speculative_tokens);
     } else {
       args.model = get("--model-path", "--model");
       setNum("tp", get("--tp-size", "--tp", "--tensor-parallel-size"));
@@ -15846,7 +16026,7 @@ function parseServeCommand(cmd, engineHint) {
       setNum("memFractionStatic", get("--mem-fraction-static"), num6);
       const over = parseJsonObject(get("--json-model-override-args"));
       if (over?.rope_scaling && typeof over.rope_scaling === "object") args.ropeScaling = over.rope_scaling;
-      if (over && posInt3(over.max_position_embeddings) != null) args.maxPositionOverride = posInt3(over.max_position_embeddings);
+      if (over && posInt4(over.max_position_embeddings) != null) args.maxPositionOverride = posInt4(over.max_position_embeddings);
       args.generationConfigMode = get("--sampling-defaults");
       setNum("chunkedPrefillSize", get("--chunked-prefill-size"), num6);
       if (has("--disable-cuda-graph")) args.enforceEager = true;
@@ -15871,7 +16051,7 @@ function parseServeCommand(cmd, engineHint) {
       if (n2 != null && n2 >= 0) args.ctxSize = n2;
     }
     const ngl = get("-ngl", "--gpu-layers", "--n-gpu-layers");
-    if (ngl != null) args.nGpuLayers = ngl === "all" || ngl === "auto" ? ngl : posInt3(ngl) ?? (num6(ngl) === 0 ? 0 : "auto");
+    if (ngl != null) args.nGpuLayers = ngl === "all" || ngl === "auto" ? ngl : posInt4(ngl) ?? (num6(ngl) === 0 ? 0 : "auto");
     const np = get("-np", "--parallel", "--n-parallel");
     if (np != null) {
       const n2 = num6(np);
@@ -15936,11 +16116,11 @@ function readServeSpec(raw) {
   const engine = parsed.engine;
   if (!engine) return { error: "Could not tell the engine from `serve.command`; pass `serve.engine` (vllm, sglang or llamacpp)." };
   const args = { ...parsed.args, ...r.args && typeof r.args === "object" ? r.args : {} };
-  const gpus = r.gpus == null ? void 0 : posInt3(r.gpus);
+  const gpus = r.gpus == null ? void 0 : posInt4(r.gpus);
   if (r.gpus != null && gpus == null) return { error: "`serve.gpus` must be a positive integer." };
   const gpu = r.gpu == null ? void 0 : String(r.gpu);
   if (gpu != null && !resolveServeGpu(gpu)) return { error: `\`serve.gpu\` "${gpu}" is not a card id or an unambiguous prefix (h100, h200, b200, a100-80g, a100-40g, l40s, l4, a10g, t4, v100, ...).` };
-  const obj = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  const obj2 = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
   return {
     engine,
     args,
@@ -15948,9 +16128,9 @@ function readServeSpec(raw) {
     gpu,
     gpus: gpus ?? void 0,
     sampler: r.sampler != null ? readSampler(r.sampler) : void 0,
-    tokenizerConfig: obj(r.tokenizer_config ?? r.tokenizerConfig),
+    tokenizerConfig: obj2(r.tokenizer_config ?? r.tokenizerConfig),
     chatTemplateFile: typeof (r.chat_template ?? r.chatTemplate) === "string" ? String(r.chat_template ?? r.chatTemplate) : null,
-    generationConfig: obj(r.generation_config ?? r.generationConfig),
+    generationConfig: obj2(r.generation_config ?? r.generationConfig),
     modelId: typeof (r.model_id ?? r.modelId) === "string" ? String(r.model_id ?? r.modelId) : void 0
   };
 }
@@ -15990,7 +16170,7 @@ function checkpointQuant(config) {
   const producer = qc.producer && typeof qc.producer === "object" ? qc.producer.name : null;
   const algo = String((producer === "modelopt" || inner && "modelopt_quant_config" in inner ? inner?.quant_algo : raw?.toLowerCase().startsWith("modelopt") ? qc.quant_algo ?? inner?.quant_algo : null) ?? "").toUpperCase();
   if (algo && MODELOPT_METHOD[algo]) raw = MODELOPT_METHOD[algo];
-  let bits = posInt3(qc.bits) ?? posInt3(qc.w_bit);
+  let bits = posInt4(qc.bits) ?? posInt4(qc.w_bit);
   if (raw === "compressed-tensors") {
     const groups = qc.config_groups ?? {};
     const w = Object.values(groups)[0]?.weights;
@@ -16003,7 +16183,7 @@ function checkpointQuant(config) {
     }
   }
   if (raw === "bitsandbytes") bits = qc.load_in_8bit === true ? 8 : 4;
-  const wbs = Array.isArray(qc.weight_block_size) ? qc.weight_block_size.map(posInt3) : null;
+  const wbs = Array.isArray(qc.weight_block_size) ? qc.weight_block_size.map(posInt4) : null;
   const store = qc.store_dtype != null ? normalizeQuant(String(qc.store_dtype)) : null;
   return { method: normalizeQuant(raw), raw, bits, blockN: wbs?.[0] ?? null, store, kvDtype: modelOptKvDtype(qc, raw), declared };
 }
@@ -16043,7 +16223,7 @@ function ggufQuantOf(file) {
 function derivedMaxLenRaw(config) {
   if (!config) return null;
   const c = textConfigOf(config);
-  return posInt3(c.max_position_embeddings) ?? posInt3(c.n_positions) ?? null;
+  return posInt4(c.max_position_embeddings) ?? posInt4(c.n_positions) ?? null;
 }
 var YARN_FAMILY = /* @__PURE__ */ new Set(["yarn", "deepseek_yarn", "deepseek_llama_scaling", "telechat3-yarn"]);
 function maxLenRuleFor(engine, version) {
@@ -16053,7 +16233,7 @@ function maxLenRuleFor(engine, version) {
 }
 function derivedMaxLen(config, ropeOverride, maxPosOverride, graphMax, rule = "vllm") {
   const c = config ?? {};
-  const native = maxPosOverride ?? posInt3(c.max_position_embeddings) ?? posInt3(c.n_positions) ?? posInt3(c.max_seq_len) ?? posInt3(c.seq_length) ?? graphMax ?? null;
+  const native = maxPosOverride ?? posInt4(c.max_position_embeddings) ?? posInt4(c.n_positions) ?? posInt4(c.max_seq_len) ?? posInt4(c.seq_length) ?? graphMax ?? null;
   const rope = ropeOverride ?? (c.rope_scaling && typeof c.rope_scaling === "object" ? c.rope_scaling : null);
   if (native == null) return { len: null, native: null, rope, scaledByFactor: false };
   if (!rope) return { len: native, native, rope: null, scaledByFactor: false };
@@ -16067,7 +16247,7 @@ function derivedMaxLen(config, ropeOverride, maxPosOverride, graphMax, rule = "v
   if (!factor || ["llama3", "longrope", "su", "mrope", "default"].includes(type)) return unscaled;
   if (!ropeOverride && /gemma3/.test(String(c.model_type ?? ""))) return unscaled;
   if (rule === "vllm" && YARN_FAMILY.has(type)) return unscaled;
-  const base = type === "yarn" ? posInt3(rope.original_max_position_embeddings) ?? native : native;
+  const base = type === "yarn" ? posInt4(rope.original_max_position_embeddings) ?? native : native;
   return { len: Math.floor(base * factor), native, rope, scaledByFactor: true };
 }
 function chatTemplateOf(side) {
@@ -16157,7 +16337,7 @@ function vllmVersionDefaults(version, card, pp) {
   };
 }
 function textConfigOf(c) {
-  if (posInt3(c.num_hidden_layers) != null || posInt3(c.n_layer) != null || posInt3(c.num_layers) != null || posInt3(c.decoder_layers) != null) return c;
+  if (posInt4(c.num_hidden_layers) != null || posInt4(c.n_layer) != null || posInt4(c.num_layers) != null || posInt4(c.decoder_layers) != null) return c;
   for (const k of ["text_config", "llm_config", "language_config", "text_model_config"]) {
     const t = c[k];
     if (t && typeof t === "object") return t;
@@ -16178,22 +16358,22 @@ function kvLayoutFromConfig(config, opts) {
   const notes = [];
   const mt = String(top.model_type ?? c.model_type ?? "").toLowerCase();
   const tp = Math.max(1, opts.tp);
-  const n2 = posInt3(c.num_hidden_layers) ?? posInt3(c.n_layer) ?? posInt3(c.num_layers) ?? posInt3(c.decoder_layers);
+  const n2 = posInt4(c.num_hidden_layers) ?? posInt4(c.n_layer) ?? posInt4(c.num_layers) ?? posInt4(c.decoder_layers);
   if (n2 == null) return null;
-  const hidden = posInt3(c.hidden_size) ?? posInt3(c.d_model) ?? posInt3(c.n_embd);
-  const heads = posInt3(c.num_attention_heads) ?? posInt3(c.n_head) ?? posInt3(c.decoder_attention_heads);
-  const kvHeads = posInt3(c.num_key_value_heads) ?? (c.multi_query === true ? 1 : null) ?? posInt3(c.num_kv_heads) ?? heads;
-  const headDim = posInt3(c.head_dim) ?? (hidden && heads ? hidden / heads : null);
+  const hidden = posInt4(c.hidden_size) ?? posInt4(c.d_model) ?? posInt4(c.n_embd);
+  const heads = posInt4(c.num_attention_heads) ?? posInt4(c.n_head) ?? posInt4(c.decoder_attention_heads);
+  const kvHeads = posInt4(c.num_key_value_heads) ?? (c.multi_query === true ? 1 : null) ?? posInt4(c.num_kv_heads) ?? heads;
+  const headDim = posInt4(c.head_dim) ?? (hidden && heads ? hidden / heads : null);
   const kvRank = kvHeads != null ? Math.max(1, Math.floor(kvHeads / tp)) : null;
   const replicated = kvHeads != null && tp > kvHeads;
   const attnBytes = kvRank != null && headDim != null ? kvRank * headDim * 2 * opts.kvBytes : null;
-  if (Array.isArray(c.compress_ratios) && posInt3(c.sliding_window) != null && headDim != null) {
+  if (Array.isArray(c.compress_ratios) && posInt4(c.sliding_window) != null && headDim != null) {
     const ratios = c.compress_ratios.map((x) => Number(x) || 0);
-    const swin = posInt3(c.sliding_window);
+    const swin = posInt4(c.sliding_window);
     const rec = headDim * opts.kvBytes;
     const sources = new Set(Array.isArray(c.kv_source_layer_ids) ? c.kv_source_layer_ids.map(Number) : []);
     const idxSources = new Set(Array.isArray(c.index_source_layer_ids) ? c.index_source_layer_ids.map(Number) : []);
-    const idxDim = posInt3(c.index_head_dim);
+    const idxDim = posInt4(c.index_head_dim);
     const idxRec = idxDim != null ? idxDim + Math.floor(idxDim / 128) * 4 : null;
     const out = [];
     for (let i = 0; i < n2; i++) {
@@ -16206,41 +16386,41 @@ function kvLayoutFromConfig(config, opts) {
     notes.push(`${mt}: ${n2} sliding-window records (window ${swin}, ${headDim} values, one KV head on every rank) plus ${comp.length} compressed full-length caches on the kv / index source layers (compress ratios ${[...new Set(comp.map((l) => l.tokensPerState))].join(", ")}); packed record widths and page alignment are not modelled (${VLLM_SRC.split("@")[0]} vllm/models/deepseek_v41/attention.py)`);
     return { layers: out, notes, kvHeadsPerRank: 1, replicated: false, recurrentFamily: null };
   }
-  const kvLora = posInt3(c.kv_lora_rank);
-  const rope = posInt3(c.qk_rope_head_dim);
+  const kvLora = posInt4(c.kv_lora_rank);
+  const rope = posInt4(c.qk_rope_head_dim);
   const mlaBytes = kvLora != null ? (kvLora + (rope ?? 0)) * opts.kvBytes : null;
   if (kvLora != null) notes.push(`MLA: ${kvLora} + ${rope ?? 0} latent values per token per layer, the same on every TP rank (${VLLM_SRC} MLAAttentionSpec, head_size_v = 0)`);
   const ssmBytes = DTYPE_BYTES_OF(c.mamba_ssm_cache_dtype, opts.modelBytes);
   const mambaState = () => {
-    const conv = posInt3(c.conv_kernel) ?? posInt3(c.mamba_d_conv) ?? posInt3(c.d_conv) ?? posInt3(c.linear_conv_kernel_dim) ?? 4;
+    const conv = posInt4(c.conv_kernel) ?? posInt4(c.mamba_d_conv) ?? posInt4(c.d_conv) ?? posInt4(c.linear_conv_kernel_dim) ?? 4;
     const kda = c.linear_attn_config;
-    if (kda && posInt3(kda.num_heads) && posInt3(kda.head_dim)) {
-      const h = posInt3(kda.num_heads), d = posInt3(kda.head_dim), k = posInt3(kda.short_conv_kernel_size) ?? 4;
+    if (kda && posInt4(kda.num_heads) && posInt4(kda.head_dim)) {
+      const h = posInt4(kda.num_heads), d = posInt4(kda.head_dim), k = posInt4(kda.short_conv_kernel_size) ?? 4;
       return 3 * h * d / tp * (k - 1) * opts.modelBytes + h / tp * d * d * ssmBytes;
     }
-    const nk = posInt3(c.linear_num_key_heads), nv = posInt3(c.linear_num_value_heads);
-    const hk = posInt3(c.linear_key_head_dim), hv = posInt3(c.linear_value_head_dim);
+    const nk = posInt4(c.linear_num_key_heads), nv = posInt4(c.linear_num_value_heads);
+    const hk = posInt4(c.linear_key_head_dim), hv = posInt4(c.linear_value_head_dim);
     if (nk && nv && hk && hv) {
       const convDim2 = hk * nk * 2 + hv * nv;
       return convDim2 / tp * (conv - 1) * opts.modelBytes + nv / tp * hv * hk * ssmBytes;
     }
-    const nh = posInt3(c.mamba_num_heads) ?? posInt3(c.mamba_n_heads) ?? (/mamba2|nemotron_h/.test(mt) ? posInt3(c.num_heads) : null);
-    const hd = posInt3(c.mamba_head_dim) ?? posInt3(c.mamba_d_head) ?? (/mamba2/.test(mt) ? posInt3(c.head_dim) : null);
-    const state = posInt3(c.ssm_state_size) ?? posInt3(c.mamba_d_state) ?? posInt3(c.state_size) ?? posInt3(c.d_state);
+    const nh = posInt4(c.mamba_num_heads) ?? posInt4(c.mamba_n_heads) ?? (/mamba2|nemotron_h/.test(mt) ? posInt4(c.num_heads) : null);
+    const hd = posInt4(c.mamba_head_dim) ?? posInt4(c.mamba_d_head) ?? (/mamba2/.test(mt) ? posInt4(c.head_dim) : null);
+    const state = posInt4(c.ssm_state_size) ?? posInt4(c.mamba_d_state) ?? posInt4(c.state_size) ?? posInt4(c.d_state);
     if (nh && hd && state) {
-      let ng = posInt3(c.n_groups) ?? posInt3(c.mamba_n_groups) ?? 1;
+      let ng = posInt4(c.n_groups) ?? posInt4(c.mamba_n_groups) ?? 1;
       if (ng % tp !== 0) ng = ng + (tp - ng);
       const inter2 = nh * hd;
       return (inter2 + 2 * ng * state) / tp * (conv - 1) * opts.modelBytes + nh / tp * hd * state * ssmBytes;
     }
     const expand = num6(c.mamba_expand) ?? num6(c.expand) ?? 2;
-    const inter = posInt3(c.intermediate_size) && /^(falcon_)?mamba$/.test(mt) ? posInt3(c.intermediate_size) : hidden ? hidden * expand : null;
+    const inter = posInt4(c.intermediate_size) && /^(falcon_)?mamba$/.test(mt) ? posInt4(c.intermediate_size) : hidden ? hidden * expand : null;
     if (inter && state) return inter / tp * (conv - 1) * opts.modelBytes + inter / tp * state * ssmBytes;
     return null;
   };
   let kinds = null;
   const lt = Array.isArray(c.layer_types) ? c.layer_types.map((x) => String(x).toLowerCase()) : null;
-  const sw = posInt3(c.sliding_window) ?? posInt3(c.attention_window);
+  const sw = posInt4(c.sliding_window) ?? posInt4(c.attention_window);
   const pattern = typeof c.hybrid_override_pattern === "string" ? c.hybrid_override_pattern : null;
   const blockTypes = Array.isArray(c.layers_block_type) ? c.layers_block_type.map((x) => String(x).toLowerCase()) : null;
   if (pattern) {
@@ -16253,27 +16433,27 @@ function kvLayoutFromConfig(config, opts) {
   } else if (c.linear_attn_config && Array.isArray(c.linear_attn_config.kda_layers)) {
     const kdaSet = new Set(c.linear_attn_config.kda_layers.map(Number));
     kinds = Array.from({ length: n2 }, (_, i) => kdaSet.has(i + 1) ? "mamba" : "attn");
-  } else if (posInt3(c.full_attention_interval) != null && posInt3(c.linear_num_value_heads) != null) {
-    const k = posInt3(c.full_attention_interval);
+  } else if (posInt4(c.full_attention_interval) != null && posInt4(c.linear_num_value_heads) != null) {
+    const k = posInt4(c.full_attention_interval);
     kinds = Array.from({ length: n2 }, (_, i) => (i + 1) % k === 0 ? "attn" : "mamba");
-  } else if (posInt3(c.attn_layer_period) != null) {
-    const per = posInt3(c.attn_layer_period), off = num6(c.attn_layer_offset) ?? 0;
+  } else if (posInt4(c.attn_layer_period) != null) {
+    const per = posInt4(c.attn_layer_period), off = num6(c.attn_layer_offset) ?? 0;
     kinds = Array.from({ length: n2 }, (_, i) => i % per === off ? "attn" : "mamba");
   } else if (/^(mamba|mamba2|falcon_mamba)$/.test(mt)) {
     kinds = Array.from({ length: n2 }, () => "mamba");
   } else if (/^gemma2$|cost_wise_gemma/.test(mt) && sw) {
     kinds = Array.from({ length: n2 }, (_, i) => i % 2 === 0 ? "sliding" : "attn");
   } else if (/^gemma3/.test(mt) && sw) {
-    const p = posInt3(c.sliding_window_pattern) ?? 6;
+    const p = posInt4(c.sliding_window_pattern) ?? 6;
     kinds = Array.from({ length: n2 }, (_, i) => (i + 1) % p ? "sliding" : "attn");
-  } else if (posInt3(c.attention_chunk_size) != null) {
+  } else if (posInt4(c.attention_chunk_size) != null) {
     const nr = Array.isArray(c.no_rope_layers) ? c.no_rope_layers : null;
-    const interval = posInt3(c.no_rope_layer_interval) ?? 4;
+    const interval = posInt4(c.no_rope_layer_interval) ?? 4;
     kinds = Array.from({ length: n2 }, (_, i) => (nr ? Number(nr[i]) !== 0 : (i + 1) % interval !== 0) ? "chunked" : "attn");
   } else if (sw && c.use_sliding_window !== false && !/qwen2|qwen3/.test(mt)) {
     kinds = Array.from({ length: n2 }, () => "sliding");
   } else if (sw && c.use_sliding_window === true) {
-    const mw = posInt3(c.max_window_layers) ?? 0;
+    const mw = posInt4(c.max_window_layers) ?? 0;
     kinds = Array.from({ length: n2 }, (_, i) => i >= mw ? "sliding" : "attn");
   } else {
     kinds = Array.from({ length: n2 }, () => "attn");
@@ -16284,10 +16464,10 @@ function kvLayoutFromConfig(config, opts) {
   }
   const whisper = /whisper/.test(mt);
   const layers = [];
-  const chunk = posInt3(c.attention_chunk_size);
+  const chunk = posInt4(c.attention_chunk_size);
   const visionTokens = (() => {
     const v = top.vision_config ?? {};
-    const img = posInt3(v.image_size), patch = posInt3(v.patch_size), tiles = posInt3(v.max_num_tiles);
+    const img = posInt4(v.image_size), patch = posInt4(v.patch_size), tiles = posInt4(v.max_num_tiles);
     return img && patch ? ((img / patch) ** 2 + 1) * (tiles ?? 1) : null;
   })();
   for (const k of kinds) {
@@ -16319,7 +16499,7 @@ function kvLayoutFromConfig(config, opts) {
       continue;
     }
     layers.push({ kind: "full", bytesPerToken: attnBytes });
-    if (whisper) layers.push({ kind: "cross", bytesPerToken: attnBytes, encoderLen: posInt3(c.max_source_positions) ?? 1500 });
+    if (whisper) layers.push({ kind: "cross", bytesPerToken: attnBytes, encoderLen: posInt4(c.max_source_positions) ?? 1500 });
   }
   const count = (k) => layers.filter((l) => l.kind === k).length;
   if (count("sliding")) notes.push(`${count("sliding")} sliding-window layers (window ${sw}): each holds at most the window plus the tokens in flight, not the whole sequence (${VLLM_SRC} SlidingWindowSpec)`);
@@ -16328,7 +16508,7 @@ function kvLayoutFromConfig(config, opts) {
   if (count("cross")) notes.push(`${count("cross")} cross-attention layers: vLLM reserves max_num_encoder_input_tokens (default: max_num_batched_tokens) of encoder cache per request, not decoder tokens (CrossAttentionSpec)`);
   if (replicated && mlaBytes == null) notes.push(`TP ${tp} is past ${kvHeads} KV heads: each rank holds 1 full KV head, so KV per GPU stops shrinking at TP ${kvHeads} (vLLM max(1, kv_heads // tp); ${TRTLLM_SRC} heuristics.py max(tp_size, num_key_value_heads))`);
   if (/deepseek_v32|deepseek_v4|kimi_linear|minimax_m[23]/.test(mt)) notes.push(`${mt}: sparse-attention indexer or compressed caches are not modelled; KV here is the dense part only`);
-  const linear = posInt3(c.linear_num_value_heads) != null || (lt ?? []).some((x) => /linear|kda|deltanet/.test(x)) || c.linear_attn_config != null;
+  const linear = posInt4(c.linear_num_value_heads) != null || (lt ?? []).some((x) => /linear|kda|deltanet/.test(x)) || c.linear_attn_config != null;
   return { layers, notes, kvHeadsPerRank: mlaBytes != null ? 1 : kvRank, replicated: replicated && mlaBytes == null, recurrentFamily: count("mamba") ? linear ? "linear" : "mamba" : null };
 }
 var kvBytesPerTokenOf = (l) => l.layers.reduce((s, x) => s + (x.kind === "mamba" || x.kind === "cross" ? 0 : x.bytesPerToken / (x.tokensPerState ?? 1)), 0);
@@ -16409,11 +16589,11 @@ function mixedPageCapacity(L, o) {
 }
 function vllmNonKvReserve(config, o) {
   const c = config ? textConfigOf(config) : {};
-  const vocab = posInt3(c.vocab_size) ?? posInt3((config ?? {}).vocab_size) ?? 32e3;
-  const hidden = posInt3(c.hidden_size) ?? 4096;
-  const inter = posInt3(c.intermediate_size) ?? hidden * 4;
-  const moeInter = posInt3(c.moe_intermediate_size) ?? (posInt3(c.num_local_experts) || posInt3(c.num_experts) ? inter : null);
-  const topk = posInt3(c.num_experts_per_tok) ?? posInt3(c.num_experts_per_token) ?? posInt3(c.moe_topk) ?? 2;
+  const vocab = posInt4(c.vocab_size) ?? posInt4((config ?? {}).vocab_size) ?? 32e3;
+  const hidden = posInt4(c.hidden_size) ?? 4096;
+  const inter = posInt4(c.intermediate_size) ?? hidden * 4;
+  const moeInter = posInt4(c.moe_intermediate_size) ?? (posInt4(c.num_local_experts) || posInt4(c.num_experts) ? inter : null);
+  const topk = posInt4(c.num_experts_per_tok) ?? posInt4(c.num_experts_per_token) ?? posInt4(c.moe_topk) ?? 2;
   const T = o.maxNumBatchedTokens;
   const rows = Math.min(o.maxNumSeqs, T);
   const sampler = rows * vocab * 16;
@@ -16510,12 +16690,12 @@ function vllmCudaGraphEstimate(config, o) {
     };
   }
   const c = config ? textConfigOf(config) : {};
-  const layers = Math.ceil((posInt3(c.num_hidden_layers) ?? 32) / o.pp);
+  const layers = Math.ceil((posInt4(c.num_hidden_layers) ?? 32) / o.pp);
   const S = Math.max(sizes.piecewise[sizes.piecewise.length - 1] ?? 0, sizes.full[sizes.full.length - 1] ?? 0);
   const F = o.fit ?? CUDA_GRAPH_FIT;
   const lt = Array.isArray(c.layer_types) ? c.layer_types.map(String) : null;
-  const interval = posInt3(c.full_attention_interval);
-  const linearLayers = lt ? lt.filter((x) => /linear|deltanet|gdn/i.test(x)).length : interval ? (posInt3(c.num_hidden_layers) ?? 0) - Math.floor((posInt3(c.num_hidden_layers) ?? 0) / interval) : 0;
+  const interval = posInt4(c.full_attention_interval);
+  const linearLayers = lt ? lt.filter((x) => /linear|deltanet|gdn/i.test(x)).length : interval ? (posInt4(c.num_hidden_layers) ?? 0) - Math.floor((posInt4(c.num_hidden_layers) ?? 0) / interval) : 0;
   const transientMib = vAtLeast(o.version, [0, 26, 0]) && !vAtLeast(o.version, [0, 27, 0]) && sizes.full.length > 0 && linearLayers > 0 ? o.maxNumBatchedTokens * linearLayers * (128 / 36) / 1024 / o.tp : 0;
   const firstMib = S > 0 ? F.firstBaseMib + transientMib : 0;
   const perP = Math.max(1, F.perPiecewiseMibPerLayer * (layers + 1));
@@ -16534,10 +16714,10 @@ function visionTowerParams(config) {
   const v = config?.vision_config ?? null;
   if (!v || typeof v !== "object") return null;
   const mt = String(config?.model_type ?? "").toLowerCase();
-  const h = posInt3(v.hidden_size) ?? posInt3(v.embed_dim);
-  const depth = posInt3(v.depth) ?? posInt3(v.num_hidden_layers);
+  const h = posInt4(v.hidden_size) ?? posInt4(v.embed_dim);
+  const depth = posInt4(v.depth) ?? posInt4(v.num_hidden_layers);
   if (!h || !depth) return null;
-  const inter = posInt3(v.intermediate_size) ?? Math.round(h * (Number(v.mlp_ratio) || 4));
+  const inter = posInt4(v.intermediate_size) ?? Math.round(h * (Number(v.mlp_ratio) || 4));
   const gated = /qwen2_5_vl/.test(mt);
   return depth * (4 * h * h + 4 * h + (gated ? 3 : 2) * h * inter + inter + 5 * h);
 }
@@ -16548,7 +16728,7 @@ function vllmEncoderProfile(config, o) {
   const mt = String(config.model_type ?? "").toLowerCase();
   const arch = String(config.architectures?.[0] ?? "");
   const t = textConfigOf(config);
-  const textHidden = posInt3(t.hidden_size) ?? posInt3(config.hidden_size) ?? 4096;
+  const textHidden = posInt4(t.hidden_size) ?? posInt4(config.hidden_size) ?? 4096;
   const kw = o.mmProcessorKwargs ?? {};
   const limit = o.limitPerPrompt?.image;
   if (limit === 0) return null;
@@ -16557,35 +16737,35 @@ function vllmEncoderProfile(config, o) {
   const notes = [];
   if (mt === "gemma3" || /Gemma3ForConditionalGeneration/.test(arch)) {
     family = "gemma3";
-    const img = posInt3(v.image_size) ?? 896, patch = posInt3(v.patch_size) ?? 14;
-    const perCrop = posInt3(config.mm_tokens_per_image) ?? 256;
-    const crops = kw.do_pan_and_scan === true ? 1 + (posInt3(kw.pan_and_scan_max_num_crops) ?? 4) : 1;
+    const img = posInt4(v.image_size) ?? 896, patch = posInt4(v.patch_size) ?? 14;
+    const perCrop = posInt4(config.mm_tokens_per_image) ?? 256;
+    const crops = kw.do_pan_and_scan === true ? 1 + (posInt4(kw.pan_and_scan_max_num_crops) ?? 4) : 1;
     tokens = perCrop * crops;
     patches = (img / patch) ** 2 * crops;
-    h = posInt3(v.hidden_size) ?? 1152;
-    inter = posInt3(v.intermediate_size) ?? 4304;
+    h = posInt4(v.hidden_size) ?? 1152;
+    inter = posInt4(v.intermediate_size) ?? 4304;
     gated = false;
-    depth = posInt3(v.num_hidden_layers) ?? 27;
+    depth = posInt4(v.num_hidden_layers) ?? 27;
     pixelBytesPerItem = crops * 3 * img * img * o.actBytes;
   } else if (/qwen2_vl|qwen2_5_vl|qwen3_vl/.test(mt) || /Qwen(2|2_5|3)VL/.test(arch)) {
     family = /qwen3_vl|Qwen3VL/.test(mt + arch) ? "qwen3-vl" : /qwen2_5_vl|Qwen2_5_VL/.test(mt + arch) ? "qwen2.5-vl" : "qwen2-vl";
-    const patch = posInt3(v.patch_size) ?? (family === "qwen3-vl" ? 16 : 14);
-    const merge = posInt3(v.spatial_merge_size) ?? 2;
-    const temporal = posInt3(v.temporal_patch_size) ?? 2;
+    const patch = posInt4(v.patch_size) ?? (family === "qwen3-vl" ? 16 : 14);
+    const merge = posInt4(v.spatial_merge_size) ?? 2;
+    const temporal = posInt4(v.temporal_patch_size) ?? 2;
     const unit = (patch * merge) ** 2;
-    const maxPixels = posInt3(kw.max_pixels) ?? posInt3(kw.size?.longest_edge) ?? (family === "qwen3-vl" ? 16777216 : 12845056);
+    const maxPixels = posInt4(kw.max_pixels) ?? posInt4(kw.size?.longest_edge) ?? (family === "qwen3-vl" ? 16777216 : 12845056);
     tokens = Math.max(1, Math.floor(maxPixels / unit));
     patches = tokens * merge * merge;
-    h = posInt3(v.hidden_size) ?? posInt3(v.embed_dim) ?? 1280;
+    h = posInt4(v.hidden_size) ?? posInt4(v.embed_dim) ?? 1280;
     if (family === "qwen2-vl") {
-      h = posInt3(v.embed_dim) ?? 1280;
+      h = posInt4(v.embed_dim) ?? 1280;
       inter = Math.round(h * (Number(v.mlp_ratio) || 4));
       gated = false;
     } else {
-      inter = posInt3(v.intermediate_size) ?? (family === "qwen3-vl" ? 4304 : 3420);
+      inter = posInt4(v.intermediate_size) ?? (family === "qwen3-vl" ? 4304 : 3420);
       gated = family === "qwen2.5-vl";
     }
-    depth = posInt3(v.depth) ?? posInt3(v.num_hidden_layers) ?? 32;
+    depth = posInt4(v.depth) ?? posInt4(v.num_hidden_layers) ?? 32;
     pixelBytesPerItem = patches * 3 * temporal * patch * patch * o.actBytes;
     if (o.limitPerPrompt?.video !== 0 && o.maxModelLen > 2 * tokens) notes.push('video is not sized: at this max length vLLM may profile one video item instead of images, with more tokens than an image (the log says which: "profiled with N video items")');
   } else return null;
@@ -17018,7 +17198,11 @@ function tpGeometryOf(config) {
     numKVHeads: mla ? null : n2(c.num_key_value_heads) ?? n2(c.num_attention_heads),
     visionHeads: vc ? n2(vc.num_heads) ?? n2(vc.num_attention_heads) : null,
     ffn: experts != null ? n2(c.moe_intermediate_size) ?? n2(c.intermediate_size) : n2(c.intermediate_size) ?? n2(c.ffn_dim),
-    blockN: wbs
+    blockN: wbs,
+    quantSplits: (() => {
+      const gr = quantGroupingOf(config, c);
+      return gr.kind === "grouped" ? certainSplits(quantSplitsOf(c, gr.g), gr.g) : void 0;
+    })()
   };
 }
 function legalTpSizes(g, max = 8) {
@@ -17029,6 +17213,7 @@ function legalTpSizes(g, max = 8) {
     if (d > 1 && g.visionHeads != null && g.visionHeads % d !== 0) continue;
     if (d > 1 && g.ffn != null && g.ffn % d !== 0) continue;
     if (d > 1 && g.ffn != null && g.blockN != null && g.ffn / d % g.blockN !== 0) continue;
+    if (d > 1 && g.quantSplits?.some((s) => perRank(s, d) == null || splitBreaks(s, d))) continue;
     out.push(d);
   }
   return out;
@@ -17077,23 +17262,23 @@ function weightBytes(split, dtypeBytes, quant, bits, engine, ggufType) {
   }
 }
 function textGeometry(tc, fallback) {
-  const heads = posInt3(tc.num_attention_heads) ?? posInt3(tc.n_head);
-  const experts = posInt3(tc.n_routed_experts) ?? posInt3(tc.num_experts) ?? posInt3(tc.num_local_experts) ?? posInt3(tc.moe_num_experts);
-  const dense = posInt3(tc.intermediate_size);
-  const moeW = posInt3(tc.moe_intermediate_size);
-  const hasDense = (posInt3(tc.first_k_dense_replace) ?? 0) > 0 || Array.isArray(tc.mlp_layer_types) && tc.mlp_layer_types.some((x) => /dense/i.test(String(x)));
+  const heads = posInt4(tc.num_attention_heads) ?? posInt4(tc.n_head);
+  const experts = posInt4(tc.n_routed_experts) ?? posInt4(tc.num_experts) ?? posInt4(tc.num_local_experts) ?? posInt4(tc.moe_num_experts);
+  const dense = posInt4(tc.intermediate_size);
+  const moeW = posInt4(tc.moe_intermediate_size);
+  const hasDense = (posInt4(tc.first_k_dense_replace) ?? 0) > 0 || Array.isArray(tc.mlp_layer_types) && tc.mlp_layer_types.some((x) => /dense/i.test(String(x)));
   return {
     numHeads: heads ?? fallback.numHeads,
-    numKVHeads: posInt3(tc.num_key_value_heads) ?? heads ?? fallback.numKVHeads,
-    hidden: posInt3(tc.hidden_size) ?? fallback.hidden,
+    numKVHeads: posInt4(tc.num_key_value_heads) ?? heads ?? fallback.numKVHeads,
+    hidden: posInt4(tc.hidden_size) ?? fallback.hidden,
     ffn: (experts ? hasDense ? dense ?? moeW : moeW ?? dense : dense) ?? fallback.ffn,
     numExperts: experts ?? (heads ? null : fallback.numExperts),
-    vocab: posInt3(tc.vocab_size) ?? fallback.vocab
+    vocab: posInt4(tc.vocab_size) ?? fallback.vocab
   };
 }
 var TEXT_MAX_LEN_DEFAULT = [[/^gemma3_text$/, 131072]];
 function textLengthConfig(tc) {
-  if (posInt3(tc.max_position_embeddings) != null) return tc;
+  if (posInt4(tc.max_position_embeddings) != null) return tc;
   const d = TEXT_MAX_LEN_DEFAULT.find(([re]) => re.test(String(tc.model_type ?? "")));
   return d ? { ...tc, max_position_embeddings: d[1] } : tc;
 }
@@ -17144,7 +17329,7 @@ function checkServeConfigCore(input) {
   const tc = config ? textConfigOf(config) : null;
   const multimodal = !!config && !!tc && (tc !== config || config.vision_config != null || config.audio_config != null || config.thinker_config != null);
   const geo = multimodal ? textGeometry(tc, geometryOf(model)) : geometryOf(model);
-  const hasMla = comps.some((c) => c.type === "mla") || multimodal && (posInt3(tc.kv_lora_rank) != null || Array.isArray(tc.compress_ratios));
+  const hasMla = comps.some((c) => c.type === "mla") || multimodal && (posInt4(tc.kv_lora_rank) != null || Array.isArray(tc.compress_ratios));
   const learned = multimodal ? /^(opt|gpt2|gpt_bigcode|gptj|gpt_neo)$/.test(String(tc.model_type ?? "")) : comps.some((c) => c.type === "learnedPositionalEmbedding" || c.type === "positionalEncoding");
   const card = input.gpu != null || input.gpuMemGiB != null ? resolveServeGpu(input.gpu, input.gpuMemGiB) : null;
   const sm = card ? smOfCard(card.id) : null;
@@ -17179,7 +17364,7 @@ function checkServeConfigCore(input) {
     pp,
     chunkedPrefill: args.chunkedPrefillSize,
     maxRunningRequests: args.maxNumSeqs,
-    mla: hasMla || posInt3(config ? textConfigOf(config).kv_lora_rank : null) != null,
+    mla: hasMla || posInt4(config ? textConfigOf(config).kv_lora_rank : null) != null,
     dpAttention: args.dpAttention ? dp : void 0,
     deepep: args.deepep,
     disableCudaGraph: args.enforceEager,
@@ -17193,14 +17378,18 @@ function checkServeConfigCore(input) {
     skipped.push({ check: "parallel", reason: "llama.cpp splits whole layers (and their KV) across GPUs by default (--split-mode layer), so no head or width divisibility applies." });
   } else {
     const vcTp = config?.vision_config ?? null;
-    const vHeadsTp = vcTp ? posInt3(vcTp.num_heads) ?? posInt3(vcTp.num_attention_heads) : null;
+    const vHeadsTp = vcTp ? posInt4(vcTp.num_heads) ?? posInt4(vcTp.num_attention_heads) : null;
     const splitFfnTp = geo.numExperts == null || !ep;
+    const grouping = engine === "vllm" && tc ? quantGroupingOf(config, tc) : { kind: "none" };
+    const qSplitRead = grouping.kind === "grouped" ? quantSplitsOf(tc, grouping.g, { expertParallel: ep }) : null;
+    const qCertain = grouping.kind === "grouped" && qSplitRead ? certainSplits(qSplitRead, grouping.g) : [];
     const legal = legalTpSizes({
       numHeads: geo.numHeads ?? null,
       numKVHeads: !hasMla ? geo.numKVHeads ?? null : null,
       visionHeads: args.mmEncoderTpMode === "data" ? null : vHeadsTp,
       ffn: splitFfnTp ? geo.ffn ?? null : null,
-      blockN: splitFfnTp ? ckpt.blockN ?? null : null
+      blockN: splitFfnTp ? ckpt.blockN ?? null : null,
+      quantSplits: qCertain
     });
     const legalText = legal.length ? legal.join(", ") : "none up to 8";
     checked.push("gpu-count");
@@ -17261,7 +17450,7 @@ function checkServeConfigCore(input) {
       }
     } else skipped.push({ check: "tp-heads", reason: "no attention layer with a head count in the graph." });
     const vc = config?.vision_config ?? null;
-    const vHeads = vc ? posInt3(vc.num_heads) ?? posInt3(vc.num_attention_heads) : null;
+    const vHeads = vc ? posInt4(vc.num_heads) ?? posInt4(vc.num_attention_heads) : null;
     if (vHeads != null && tp > 1) {
       checked.push("tp-vision-heads");
       const dataMode = args.mmEncoderTpMode === "data";
@@ -17304,8 +17493,46 @@ function checkServeConfigCore(input) {
         });
       }
     }
+    if (tp > 1 && engine === "sglang" && config && quantGroupingOf(config, tc).kind !== "none") {
+      skipped.push({ check: "tp-quant-group", reason: "the checkpoint is group- or block-quantized, and whether SGLang's loader splits a quantization group across TP ranks is not read here." });
+    } else if (tp > 1 && grouping.kind === "unreadable") {
+      skipped.push({ check: "tp-quant-group", reason: `quantization groups against TP ${tp}: ${grouping.reason}` });
+    } else if (tp > 1 && grouping.kind === "grouped" && qSplitRead) {
+      checked.push("tp-quant-group");
+      const g = grouping.g;
+      const blockFired = findings.some((f) => f.rule === "tp-quant-block");
+      const dupOfBlock = (s) => blockFired && s.unitWidth === 1 && s.units === geo.ffn;
+      const broken = [];
+      for (const s of qSplitRead.splits) {
+        if (!splitBreaks(s, tp) || dupOfBlock(s)) continue;
+        const touching = excludesTouching(kindOf(s.layer), g.exclude);
+        if (touching.length) {
+          skipped.push({ check: `tp-quant-group ${s.layer}`, reason: `TP ${tp} leaves ${perRank(s, tp)} ${s.axis} columns of ${s.layer} per rank, not a multiple of ${s.multiple}, but the checkpoint's ignore list (${touching.slice(0, 2).map((t) => `"${t}"`).join(", ")}${touching.length > 2 ? `, ${touching.length - 2} more` : ""}) may keep it unquantized.` });
+        } else broken.push(s);
+      }
+      for (const u of qSplitRead.unread) {
+        if (!u.split || splitBreaks(u.split, tp)) skipped.push({ check: `tp-quant-group ${u.layer}`, reason: u.reason });
+      }
+      if (broken.length) {
+        const legalQ = legalText;
+        const first = broken[0];
+        const pr = (s) => perRank(s, tp);
+        const line = (s) => `${s.layer} ${s.width} ${s.axis === "input" ? "input" : "output"} columns / TP ${tp} = ${pr(s)} per rank, ${(pr(s) / s.multiple).toFixed(2).replace(/\.?0+$/, "")} ${s.multiple}-wide ${s.axis === "input" && g.blockN == null ? "groups" : "blocks"}`;
+        const silent = g.fp4 && broken.some((s) => s.axis === "input" && (s.expert || g.label.startsWith("compressed-tensors")));
+        const expertBroken = broken.some((s) => s.expert);
+        add({
+          rule: "tp-quant-group",
+          area: "parallel",
+          severity: "block",
+          title: `TP ${tp} leaves ${pr(first)} ${first.axis} columns of ${first.layer} per rank, not a multiple of the checkpoint's ${first.multiple}-wide quantization ${g.blockN == null ? "group" : "block"}${broken.length > 1 ? ` (and ${broken.length - 1} more split layer${broken.length === 2 ? "" : "s"})` : ""}`,
+          detail: `The checkpoint is ${g.label}, read from ${g.readFrom}: one scale per ${g.blockN == null ? `${g.groupK} input columns` : `${g.blockN}x${g.groupK} tile`}. Tensor parallelism gives each rank a contiguous slice of every split layer, so a slice boundary here falls inside a scale group: ${broken.map(line).join("; ")}. ${silent ? `For NVFP4 and MXFP4 under compressed-tensors, and the NVFP4 MoE down projection, vLLM loads this without an error and every rank after the first multiplies its codes by other groups' scales: vllm-project/vllm#66211 measured GSM8K 24.3% at TP 4 and 1.4% at TP 8 on RedHatAI/gemma-4-26B-A4B-it-NVFP4, with no warning. Other kernels refuse the same shapes at load (#49949: "size_k = 256, is not divisible by b_scales.size(1) = 15").` : 'vLLM refuses the shard at load ("Weight input_size_per_partition=... is not divisible by group_size=...", "The input size is not aligned with the quantized weight shape", or "... is not divisible by weight quantization block_k / block_n").'}`,
+          fix: `Use a TP size where every split layer holds whole groups and every other TP rule passes: ${legalQ}${expertBroken ? "; or enable expert parallelism so experts stay whole" : ""}.`,
+          source: "vllm-project/vllm#66211 (silent, compressed-tensors NVFP4 / MXFP4 row-parallel and NVFP4 MoE w2); #49949 (Marlin refusal); vllm/distributed/utils.py verify_group_size_divides_partition; vllm/model_executor/layers/quantization/utils/fp8_utils.py validate_fp8_block_shape (vllm-project/vllm@94e09ea83c)"
+        });
+      }
+    }
     const ratios = tc && Array.isArray(tc.compress_ratios) ? tc.compress_ratios.map((x) => Number(x) || 0) : null;
-    const nLayers = tc ? posInt3(tc.num_hidden_layers) : null;
+    const nLayers = tc ? posInt4(tc.num_hidden_layers) : null;
     if (ratios && nLayers && pp > 1) {
       checked.push("pp-kv-sharing");
       const parts = Array.from({ length: pp }, () => Math.floor(nLayers / pp));
@@ -17387,7 +17614,7 @@ function checkServeConfigCore(input) {
   const graphMax = (() => {
     const lp = comps.find((c) => c.type === "learnedPositionalEmbedding" || c.type === "positionalEncoding");
     const e = comps.find((c) => c.type === "embedding");
-    return posInt3(lp?.params?.maxLen) ?? posInt3(e?.params?.maxSeqLen);
+    return posInt4(lp?.params?.maxLen) ?? posInt4(e?.params?.maxSeqLen);
   })();
   let ropeOverride = args.ropeScaling;
   if (lc && (args.ropeScale != null || args.ropeScalingType != null) && String(args.ropeScalingType ?? "linear") !== "none") {
@@ -17432,7 +17659,7 @@ function checkServeConfigCore(input) {
         severity: lc ? "warn" : "block",
         title: `Served length ${servedLen} is past the model's ${ropeSet ? `rope-scaled ${derived.len}` : `${derived.len}-token`} context`,
         detail: lc ? `llama.cpp runs past n_ctx_train with a warning; rotary positions keep computing, and quality past the trained length is not something the config vouches for.` : `The engine refuses to start ("User-specified ${engine === "vllm" ? "max_model_len" : "context_length"} (${servedLen}) is greater than the derived ${engine === "vllm" ? "max_model_len" : "context_length"} (${derived.len})") unless ${limitName} is set, and with it set, positions past the trained length are extrapolated.`,
-        fix: ropeSet && derived.scaledByFactor ? `Raise the rope factor to at least ${Math.ceil(servedLen / (posInt3(derived.rope?.original_max_position_embeddings) ?? derived.native))}, or serve at most ${derived.len}.` : ropeSet && !lc ? `Serve at most ${derived.len}. ${engine === "vllm" ? "vLLM" : "SGLang"} reads this rope type as already folded into max_position_embeddings, so a larger factor alone does not raise the limit; where the model card supports a longer context, override max_position_embeddings to it together with the factor.` : `Serve at most ${derived.len}, or add rope scaling where the model card supports it, with the card's own original length (e.g. ${engine === "vllm" ? `--hf-overrides '{"rope_scaling":{"rope_type":"yarn","factor":F,"original_max_position_embeddings":N}${maxLenRule === "vllm" ? `,"max_position_embeddings":${servedLen}` : ""}}'` : engine === "sglang" ? `--json-model-override-args '{"rope_scaling":{"rope_type":"yarn","factor":F,"original_max_position_embeddings":N},"max_position_embeddings":${servedLen}}'` : "--rope-scaling yarn --rope-scale F --yarn-orig-ctx N"}, with N x F >= ${servedLen}; N is the native length the card states, which can be below max_position_embeddings${maxLenRule === "vllm-legacy" || lc ? "" : `; this engine does not scale max_position_embeddings for YaRN, so it is raised in the same override`}).`
+        fix: ropeSet && derived.scaledByFactor ? `Raise the rope factor to at least ${Math.ceil(servedLen / (posInt4(derived.rope?.original_max_position_embeddings) ?? derived.native))}, or serve at most ${derived.len}.` : ropeSet && !lc ? `Serve at most ${derived.len}. ${engine === "vllm" ? "vLLM" : "SGLang"} reads this rope type as already folded into max_position_embeddings, so a larger factor alone does not raise the limit; where the model card supports a longer context, override max_position_embeddings to it together with the factor.` : `Serve at most ${derived.len}, or add rope scaling where the model card supports it, with the card's own original length (e.g. ${engine === "vllm" ? `--hf-overrides '{"rope_scaling":{"rope_type":"yarn","factor":F,"original_max_position_embeddings":N}${maxLenRule === "vllm" ? `,"max_position_embeddings":${servedLen}` : ""}}'` : engine === "sglang" ? `--json-model-override-args '{"rope_scaling":{"rope_type":"yarn","factor":F,"original_max_position_embeddings":N},"max_position_embeddings":${servedLen}}'` : "--rope-scaling yarn --rope-scale F --yarn-orig-ctx N"}, with N x F >= ${servedLen}; N is the native length the card states, which can be below max_position_embeddings${maxLenRule === "vllm-legacy" || lc ? "" : `; this engine does not scale max_position_embeddings for YaRN, so it is raised in the same override`}).`
       });
     }
     if (ropeOverride && !config?.rope_scaling) {
@@ -17466,7 +17693,7 @@ function checkServeConfigCore(input) {
   const ggufType = lc ? gguf?.fileType && GGUF_BPW[gguf.fileType] != null ? gguf.fileType : gguf?.dominantType ?? ggufQuantOf(args.ggufFile) : null;
   if (gguf) {
     checked.push("gguf-header");
-    const cfgLayers = posInt3(config ? textConfigOf(config).num_hidden_layers : null);
+    const cfgLayers = posInt4(config ? textConfigOf(config).num_hidden_layers : null);
     if (cfgLayers != null && gguf.blockCount != null && gguf.blockCount !== cfgLayers) {
       add({
         rule: "gguf-config-mismatch",
@@ -17560,7 +17787,7 @@ function checkServeConfigCore(input) {
     if (quant != null) {
       const table = quantTableFor(engine, ver);
       const rawMethod = (args.quantization ?? ckpt.raw ?? "").toLowerCase();
-      const key = engineQuantKey(args.quantization ? rawMethod : ckpt.raw ?? null, args.quantization ? null : config?.quantization_config ?? null);
+      const key = engineQuantKey(args.quantization ? rawMethod : ckpt.declared === "compressed-tensors" ? "compressed-tensors" : ckpt.raw ?? null, args.quantization ? null : config?.quantization_config ?? null);
       const where = (at) => table && at ? `github.com/${table.repo}/blob/${table.commit.slice(0, 10)}/${at.replace("#L", "#L")}` : null;
       if (table && key) {
         const entry = table.methods[key.method] ?? (!args.quantization ? table.methods[`${key.method}_marlin`] : void 0);
@@ -17710,7 +17937,7 @@ function checkServeConfigCore(input) {
       let budgetGb;
       let fraction = null;
       if (lc) {
-        const layers = posInt3(config?.num_hidden_layers) ?? Math.max(1, comps.filter((c) => /attention|mla/i.test(c.type)).length);
+        const layers = posInt4(config?.num_hidden_layers) ?? Math.max(1, comps.filter((c) => /attention|mla/i.test(c.type)).length);
         const ngl = args.nGpuLayers;
         const onGpu = ngl === "all" || ngl === "auto" || ngl == null ? 1 : Math.min(1, ngl / (layers + 1));
         weightsPerGpu = w.bytes * onGpu / gpus;

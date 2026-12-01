@@ -5916,6 +5916,18 @@ function kvCachePerTokenBytes(spec) {
   return 2 * kvHeads * headDim * spec.bytesPerValue * L;
 }
 
+// src/utils/trainCost.ts
+var GPU_CATALOG = {
+  "T4": { hourlyUsd: 0.54, speedFactor: 0.55, label: "T4 (16 GB)" },
+  "L4": { hourlyUsd: 0.74, speedFactor: 0.8, label: "L4 (24 GB)" },
+  "A10G": { hourlyUsd: 0.99, speedFactor: 1, label: "A10G (24 GB)" },
+  "L40S": { hourlyUsd: 1.99, speedFactor: 2.5, label: "L40S (48 GB)" },
+  "A100-40GB": { hourlyUsd: 2.19, speedFactor: 2.2, label: "A100 (40 GB)" },
+  "A100-80GB": { hourlyUsd: 2.69, speedFactor: 2.4, label: "A100 (80 GB)" },
+  "H100": { hourlyUsd: 4.29, speedFactor: 4.5, label: "H100 (80 GB)" },
+  "H200": { hourlyUsd: 4.99, speedFactor: 5.5, label: "H200 (141 GB)" }
+};
+
 // src/utils/requiredParams.ts
 var PARAM_ALIASES = {
   numEmbeddings: ["vocabSize"],
@@ -6005,13 +6017,13 @@ function dataSpecInputShapes(d) {
 }
 var PREFLIGHT_FIT_HEADROOM = 1.15;
 var PREFLIGHT_GPUS = [
-  { name: "T4 (16GB)", gb: 16, hourly: 0.59, speed: 0.55, hwId: "t4" },
-  { name: "L4 (24GB)", gb: 24, hourly: 0.8, speed: 0.8, hwId: "l4" },
-  { name: "A10G (24GB)", gb: 24, hourly: 1.1, speed: 1, hwId: "a10g" },
-  { name: "L40S (48GB)", gb: 48, hourly: 1.95, speed: 2.5, hwId: "l40s" },
-  { name: "A100 (40GB)", gb: 40, hourly: 2.1, speed: 2.2, hwId: "a100-40g" },
-  { name: "A100 (80GB)", gb: 80, hourly: 2.5, speed: 2.4, hwId: "a100-80g" },
-  { name: "H100 (80GB)", gb: 80, hourly: 3.95, speed: 4.5, hwId: "h100-sxm" }
+  { name: "T4 (16GB)", gb: 16, hourly: GPU_CATALOG["T4"].hourlyUsd, speed: 0.55, hwId: "t4" },
+  { name: "L4 (24GB)", gb: 24, hourly: GPU_CATALOG["L4"].hourlyUsd, speed: 0.8, hwId: "l4" },
+  { name: "A10G (24GB)", gb: 24, hourly: GPU_CATALOG["A10G"].hourlyUsd, speed: 1, hwId: "a10g" },
+  { name: "L40S (48GB)", gb: 48, hourly: GPU_CATALOG["L40S"].hourlyUsd, speed: 2.5, hwId: "l40s" },
+  { name: "A100 (40GB)", gb: 40, hourly: GPU_CATALOG["A100-40GB"].hourlyUsd, speed: 2.2, hwId: "a100-40g" },
+  { name: "A100 (80GB)", gb: 80, hourly: GPU_CATALOG["A100-80GB"].hourlyUsd, speed: 2.4, hwId: "a100-80g" },
+  { name: "H100 (80GB)", gb: 80, hourly: GPU_CATALOG["H100"].hourlyUsd, speed: 4.5, hwId: "h100-sxm" }
 ];
 var ASSUMED_MFU = 0.35;
 function modalityFromShape(shape) {

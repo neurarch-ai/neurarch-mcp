@@ -6,17 +6,44 @@ All notable changes to `neurarch-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.22.3] - 2026-12-01
+
 ### Changed
+- Training cost estimates (`size_training_job`, `plan`, `check_design`) use
+  Modal's on-demand GPU rates effective 2026-12-01 (for example T4 $0.54/h,
+  H100 $4.29/h, H200 $4.99/h). The vendored engine and plan bundles are rebuilt
+  from neurarch main, which also carries the Pre-flight table that had kept the
+  old rates (neurarch #691, #693).
+- Tool descriptions lead with a verb, say when to call each tool and which
+  sibling to use instead, and state side effects; internal shorthand ("first /
+  second / third rung") is gone. The ListTools payload stays within its token
+  budget (#76, #95).
 - The Claude Code plugin moved to `plugin/` (manifest, hooks, skill, README, LICENSE, icon) so it can
   be submitted to Anthropic's plugin directory, which reads one self-contained folder. The
   marketplace now points at `./plugin`; `/plugin install neurarch@neurarch-ai` is unchanged.
-- Every `npx` the plugin declares is pinned to the release (`neurarch-mcp@0.22.2`).
+- Every `npx` the plugin declares is pinned to the release (`neurarch-mcp@0.22.3`).
 - `plugin-hosted/`: the variant for Anthropic's plugin directory, which takes local MCP servers
   and command hooks only from Verified organizations. It connects to the hosted server
   (neurarch-mcp.fly.dev) and carries a release-gate skill; nothing runs on the user's machine.
 - The edit hook runs a pinned `neurarch@0.5.5` instead of whatever npm calls latest.
 - The Privacy Policy names `model_changes`, which GETs public change records from
   www.neurarch.com for the model id asked about.
+
+### Fixed
+- `list_architectures` and `find_models` answer on a server started with no
+  model (`--hosted`); both failed with "started without a model" although
+  neither reads the graph. `find_models` with no `dir` and no model walks the
+  working directory, not its parent (#87).
+- Under `--write`, the read tools that take `save_to` (`suggest_fix`,
+  `export_pytorch`, `load_architecture`, `load_hf_model`) are annotated
+  `readOnlyHint: false, destructiveHint: true`; they write and can overwrite
+  that file. Without `--write` they stay read-only (#76).
+
+### Security
+- `@hono/node-server` 2.1.11 (two medium advisories; reachable once
+  `@modelcontextprotocol/node` 2.1.2 allowed 2.x), esbuild 0.28.2 via tsup 9
+  (one low advisory, build-time only), and the Dependabot updates #78 to #86.
+  No open Dependabot alerts (#92, #94, #96).
 
 ## [0.22.2] - 2026-11-30
 
