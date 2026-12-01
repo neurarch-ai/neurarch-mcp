@@ -571,7 +571,7 @@ const lintModelTool: ToolDef = {
     + '(block | warn | info). This is the same rule set the Neurarch CI action reports, so a '
     + 'clean result here is a clean CI run. Broader than validate_model (which only checks that '
     + 'the graph is well-formed) and narrower than check_design (which adds cost, readiness and '
-    + 'deployment, and needs a key). Call this before proposing an edit and again after.',
+    + 'deployment, offline as well). Call this before proposing an edit and again after.',
   inputSchema: {
     type: 'object',
     properties: {

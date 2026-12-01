@@ -95,6 +95,23 @@ describe('ListTools', () => {
     expect(check.annotations!.readOnlyHint).toBe(true);
   });
 
+  it('drops read-only on the tools that can save a file, but only under --write', async () => {
+    // suggest_fix, export_pytorch, load_architecture and load_hf_model write
+    // save_to (overwriting a file already there) when writes are on, and refuse
+    // it otherwise. A client trusting readOnlyHint would skip confirmation.
+    const savers = ['suggest_fix', 'export_pytorch', 'load_architecture'];
+    const on = Object.fromEntries((await (await connect({ writeEnabled: true, toolSet: 'full' })).listTools()).tools.map(t => [t.name, t.annotations!]));
+    const off = Object.fromEntries((await (await connect({ toolSet: 'full' })).listTools()).tools.map(t => [t.name, t.annotations!]));
+    for (const name of savers) {
+      expect(on[name].readOnlyHint, name).toBe(false);
+      expect(on[name].destructiveHint, name).toBe(true);
+      expect(off[name].readOnlyHint, name).toBe(true);
+      expect(off[name].destructiveHint, name).toBe(false);
+    }
+    // A tool with no save_to stays read-only either way.
+    expect(on.lint_model.readOnlyHint).toBe(true);
+  });
+
   it('flags the destructive write tools and only those', async () => {
     const client = await connect({ writeEnabled: true });
     const { tools } = await client.listTools();
