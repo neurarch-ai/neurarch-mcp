@@ -856,7 +856,7 @@
     "properties": {
       "dir": {
         "type": "string",
-        "description": "Default: the server model's directory."
+        "description": "Default: model's directory, else cwd."
       },
       "max_files": {
         "type": "integer",
