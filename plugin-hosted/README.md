@@ -32,14 +32,9 @@ basis. No tool runs your model or predicts accuracy or quality.
 - Nothing is shared with any other party. Full policy:
   [Privacy Policy](https://github.com/neurarch-ai/neurarch-mcp#privacy-policy).
 
-If none of that may leave your machine, use the local version instead: the same server run with
-`npx`, plus hooks that stop a training or serving launch that will not fit. It installs from this
-repository's marketplace:
-
-```text
-/plugin marketplace add neurarch-ai/neurarch-mcp
-/plugin install neurarch@neurarch-ai
-```
+If none of that may leave your machine, the `neurarch` plugin in the neurarch-ai marketplace runs
+the same checks on your own machine, with hooks that stop a training or serving launch that will not
+fit.
 
 ## License
 
