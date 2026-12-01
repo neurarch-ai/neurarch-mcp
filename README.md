@@ -76,7 +76,7 @@ Agent ▸ (calls size_training_job { batch_size: 32, gpu: "T4" })
   memory         peak 26.38 GB = 5.96 weights + optimizer state, 20.42 activations
                  (SDPA: the 40.13 GB of attention scores eager would keep are not counted)
   maxBatch       T4 12, L4 23, A10G 23, A100-40 45, L40S 56, A100-80 99, H100-80 99
-  cost           $9.68 on a T4, 10 epochs over 50,000 samples (assumed; pass samples)
+  cost           $8.86 on a T4, 10 epochs over 50,000 samples (assumed; pass samples)
   forwardPasses  legal, no blockers
   lastRun        fingerprint 4e0b97b4: call history for what it measured last time
 

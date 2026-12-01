@@ -10647,11 +10647,15 @@ var PROVIDER_DEFS = {
     keyHint: "Get key at platform.openai.com",
     defaultBaseUrl: "https://api.openai.com/v1",
     openaiCompat: true,
-    defaultModel: "gpt-4o",
+    // OpenAI's deprecations page (fixture: policy/fixtures/retirements/openai-2026-11-26.md)
+    // names gpt-6-luna as the replacement for gpt-4o, gpt-4o-mini, gpt-4.1 and
+    // gpt-4.1-mini (shut down 2027-01-14) and gpt-6.1-sol for the o-series
+    // reasoning models; o3-mini itself was shut down on 2026-10-23. contextK is
+    // the conservative 128 we used before, not a published figure.
+    defaultModel: "gpt-6-luna",
     models: [
-      { id: "gpt-4o", label: "GPT-4o", contextK: 128, tier: "pro" },
-      { id: "gpt-4o-mini", label: "GPT-4o Mini", contextK: 128, tier: "fast" },
-      { id: "o3-mini", label: "o3-mini", contextK: 200, tier: "ultra" }
+      { id: "gpt-6-luna", label: "GPT-6 Luna", contextK: 128, tier: "pro" },
+      { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", contextK: 128, tier: "ultra" }
     ]
   },
   groq: {
@@ -10797,9 +10801,14 @@ function keyForProvider(id) {
 function setKeyForProvider(id, key) {
   LS.set(`llm-key-${id}`, key);
 }
+var RETIRED_OPENAI_MODEL = /^(gpt-4o(-mini)?|gpt-4\.1(-mini|-nano)?|o1|o3-mini|o4-mini)(-\d{4}-\d{2}-\d{2})?$/;
 function modelForProvider(id) {
   const stored = migrate(`llm-model-${id}`);
   if (id === "gemini" && stored === "gemini-2.0-flash") {
+    LS.set(`llm-model-${id}`, PROVIDER_DEFS[id].defaultModel);
+    return PROVIDER_DEFS[id].defaultModel;
+  }
+  if (id === "openai" && stored && RETIRED_OPENAI_MODEL.test(stored)) {
     LS.set(`llm-model-${id}`, PROVIDER_DEFS[id].defaultModel);
     return PROVIDER_DEFS[id].defaultModel;
   }
