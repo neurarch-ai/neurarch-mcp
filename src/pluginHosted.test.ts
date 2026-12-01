@@ -78,4 +78,16 @@ describe('the hosted plugin (plugin-hosted/)', () => {
       expect(params.has(n), `argument ${n}`).toBe(true);
     }
   });
+
+  it('tells nobody to add a server it does not declare: the directory refuses that text', async () => {
+    // Refused on 2026-11-30 ("Plugin text adds a server the plugin does not declare") for an install
+    // command pointing at the local plugin. Name the other plugin; never its address or install line.
+    for (const f of (await walk('plugin-hosted')).filter(f => f.endsWith('.md'))) {
+      const t = await text(f);
+      for (const bad of [/\/plugin (marketplace add|install)/, /claude (mcp|plugin) (add|install)/, /npx\s+(-y\s+)?neurarch/, /neurarch-ai\/neurarch-mcp(?![\w#/-]*(privacy-policy|issues))/]) {
+        expect(t, `${f}: ${bad}`).not.toMatch(bad);
+      }
+    }
+  });
 });
+
