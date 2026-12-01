@@ -234,6 +234,20 @@ const READ_TOOL_DEFAULTS: ToolAnnotations = {
  * and the same tool is closed-world. Every read tool takes model_path, so the
  * flag flips them all; the function exists so the rule has one name.
  */
+/**
+ * A read tool that takes `save_to` writes that file under --write, and
+ * overwrites one already there (maybeSave uses writeFile). Read-only is the
+ * honest annotation only while writes are off, so under --write these tools
+ * say what they can do. Without --write save_to is refused and they stay
+ * read-only.
+ */
+const SAVE_TO_UNDER_WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: true };
+
+export function savesFiles(t: ToolDef): boolean {
+  const props = (t.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  return !!props && 'save_to' in props;
+}
+
 function reachesHub(_t: ToolDef): boolean {
   return true;
 }
@@ -311,7 +325,12 @@ export function listedTools(writeEnabled: boolean, toolSet: ToolSetName = 'core'
     description: shortDescription(t.name, t.description),
     title: TITLES[t.name] ?? t.name,
     inputSchema: withModelPath(t.inputSchema),
-    annotations: { ...READ_TOOL_DEFAULTS, ...(hfEnabled() && reachesHub(t) ? { openWorldHint: true } : {}), ...(t.annotations ?? {}) },
+    annotations: {
+      ...READ_TOOL_DEFAULTS,
+      ...(hfEnabled() && reachesHub(t) ? { openWorldHint: true } : {}),
+      ...(t.annotations ?? {}),
+      ...(writeEnabled && savesFiles(t) ? SAVE_TO_UNDER_WRITE : {}),
+    },
     ...(OUTPUT_SCHEMAS[t.name] ? { outputSchema: OUTPUT_SCHEMAS[t.name] } : {}),
   }));
   if (!writeEnabled) return reads;

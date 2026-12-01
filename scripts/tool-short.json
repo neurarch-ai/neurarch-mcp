@@ -18,9 +18,9 @@
   "list_blocks": "The collapsed groups (or scope-derived blocks): members, params, FLOPs.",
   "get_block": "One block in detail: per-layer params and FLOPs, and the edges crossing its boundary.",
   "diff_models": "Structural diff against another .neurarch.json: layers added, removed, modified; connection changes.",
-  "validate_model": "Is this a well-formed graph: cycles, dangling refs, duplicate ids or names, orphans. First rung of the ladder.",
-  "lint_model": "Structural design rules (head-dim and GQA divisibility, norm/activation order, dropout ranges, missing residuals), with provenance. Second rung. Offline.",
-  "check_design": "The full verdict: will it train, cost, where it can run, decisions still the human's, data fit. Third rung. Offline.",
+  "validate_model": "Check the graph is well-formed: cycles, dangling refs, duplicate names, orphans. Next: lint_model, then check_design.",
+  "lint_model": "Find design-rule breaks (head-dim/GQA divisibility, norm order, dropout, missing residuals) with rule ids, as CI does. suggest_fix makes diffs. Offline.",
+  "check_design": "Get the full verdict: will it train, cost, where it runs, data fit, decisions left to you. Run before and after an edit. Offline.",
   "find_path": "Shortest directed path between two layers, or null.",
   "list_connections": "The edge list, optionally filtered by from/to.",
   "list_hyperparams": "Model-level hyperparameters the user set in the app.",
@@ -29,9 +29,9 @@
   "export_pytorch": "The graph as a runnable nn.Module. save_to needs --write and never targets the source file.",
   "list_architectures": "Search 81 bundled reference architectures (DeepSeek-V3, Qwen2.5, Llama, Whisper, ViT, ResNet...); then model_path \"zoo:<id>\".",
   "load_architecture": "Open one reference architecture and describe it; save_to (with --write) writes it as .neurarch.json.",
-  "find_models": "Walk a directory for nn.Module definitions and saved graphs; says which parse fully, partially, or need a runtime trace.",
-  "suggest_fix": "Lint findings as diffs against the .py: exact where a number or order is pinned, a proposal where a layer is missing.",
+  "find_models": "Find nn.Module .py files and saved graphs in a dir; says which parse and which need trace_model. Use first in a new repo.",
+  "suggest_fix": "Turn lint findings on a .py into diffs (exact or proposal). Writes nothing unless save_to under --write; never the source.",
   "trace_model": "Run the model once in Python (neurarch-trace) for a graph with real shapes; needs input dims. The way in for a real repository (static parsing reads 41%).",
-  "plan": "The card the CI bot posts: memory, GPU fit, cost, whether it runs, your .neurarch.yml rules, last run here. Sends the graph to /api/v1/plan.",
-  "history": "What this exact structure measured last time it trained in your organisation. Sends the fingerprint, never the graph. Needs NEURARCH_API_KEY."
+  "plan": "The PR card the CI bot posts: memory, GPU fit, cost, will it run, .neurarch.yml rules, last run. Sends the graph to our API; check_design is local.",
+  "history": "Get what this exact structure measured last time it trained in your org. Call before a run. Sends only the fingerprint; needs NEURARCH_API_KEY."
 }
