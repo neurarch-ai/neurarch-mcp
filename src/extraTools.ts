@@ -153,6 +153,9 @@ export const listArchitecturesTool: ToolDef = {
   links: (r: { architectures?: Array<{ id: string; title: string }> }) => (r.architectures ?? []).map(e => ({
     uri: `neurarch://zoo/${e.id}`, name: e.id, title: e.title, mimeType: 'application/json',
   })),
+  // A search of the bundled catalogue: it never reads the server's model, so
+  // it must answer on a server started with none (--hosted, Glama, Smithery).
+  modelOptional: true,
   handler: async ({ query, domain, attention, detail, limit, cursor }: { query?: string; domain?: string; attention?: string; detail?: 'concise' | 'full'; limit?: number; cursor?: string }) => {
     const all = await listZoo();
     const q = query?.toLowerCase();
@@ -253,13 +256,15 @@ export const findModelsTool: ToolDef = {
   inputSchema: {
     type: 'object',
     properties: {
-      dir: { type: 'string', description: 'Default: the server model\'s directory.' },
+      dir: { type: 'string', description: 'Default: model\'s directory, else cwd.' },
       max_files: { type: 'integer', minimum: 1, maximum: 5000, description: 'Cap on files opened (default 400).' },
     },
     additionalProperties: false,
   },
+  // Walks a directory, not the graph; with no model it starts from the cwd.
+  modelOptional: true,
   handler: async ({ dir, max_files }: { dir?: string; max_files?: number }, _model, ctx) => {
-    const root = dir ?? resolve(ctx.modelPath, '..');
+    const root = dir ?? (ctx.modelPath ? resolve(ctx.modelPath, '..') : process.cwd());
     return discoverModels({ dir: root, maxFiles: max_files });
   },
 };
