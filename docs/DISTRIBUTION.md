@@ -11,7 +11,7 @@ matters: the official registry first, because the directories crawl it.
 | Official MCP Registry | `server.json` + `mcp-publisher publish` (GitHub device login for `io.github.neurarch-ai/*`; the token expires) | **serving 0.21.0** (2026-10-20). PulseMCP, GitHub's MCP registry and most directories ingest from here, so they show that version's description | after `npm publish` (the registry checks the package exists): `mcp-publisher login github`, `mcp-publisher publish` |
 | Anthropic plugin directory | `plugin-hosted/` submitted at claude.ai/directory/manage, tracking the `stable` branch | validated 2026-11-30, submission waiting on the Compliance step (Xin). Unverified organizations may not ship command hooks or local MCP servers, which is why `plugin/` (hooks, npx server) is not the one submitted | after `npm publish`: `git push origin <release commit>:stable`. `plugin/` pins `neurarch-mcp@<version>`, so `stable` must never point at a version npm does not have |
 | Claude Code marketplace (ours) | `.claude-plugin/marketplace.json` -> `./plugin` | live: `/plugin marketplace add neurarch-ai/neurarch-mcp` | nothing beyond the version bump (`plugin.test.ts` holds the pins to package.json) |
-| Smithery | `npx @smithery/cli mcp publish neurarch-mcp-<v>.smithery.mcpb -n neurarch-ai/neurarch-mcp` (needs `SMITHERY_API_KEY`) | registry record exists but carries the September description; the web page 404s | republish the `.smithery.mcpb` |
+| Smithery | none | closed: Smithery shut down accounts, API keys, the CLI and its proxy on 2026-10-31 (now part of Arcade). smithery.ai stays a public directory of a curated set of verified servers, with no self-publishing; our page 404s. The README badge was removed 2026-11-30. `npm run build:mcpb` still emits a `.smithery.mcpb` that nothing reads | nothing |
 | Glama | `glama.json`; builds from the repo with the Dockerfile settings in its admin | listed and claimed; tool definitions rated A (TDQS 3.7/5, 19 tools, v0.22.3 build), maintenance B | nothing; Glama builds new commits |
 | awesome-mcp-servers | [PR #16599](https://github.com/punkpeye/awesome-mcp-servers/pull/16599) | open; its last blocker (a Glama quality score) is now met, maintainer told 2026-11-30 | re-check the thread within a week and before day 30 |
 | Cursor directory | cursor.directory/plugins/neurarch-mcp, submitted 2026-09-01 | unknown: the page answered 429 when probed | nothing |
@@ -65,7 +65,7 @@ config:
 The catalog builds from `Dockerfile` in this repo, which starts the server in
 hosted mode with `--hf`; a mounted model directory works through `model_path`.
 
-## Smithery follow-ups
+## Smithery follow-ups (historical: Smithery closed self-publishing on 2026-10-31)
 
 Score 47/100 as of 2026-09-01, unverified. Verification wants: a homepage (set to
 https://www.neurarch.com/mcp), a TXT record on that host (DNS, not done), the
