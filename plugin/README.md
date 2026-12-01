@@ -27,7 +27,7 @@ Nothing here predicts accuracy or model quality.
 
 ## Network and data
 
-Declared in `plugin.json` under `network.hosts`:
+What the plugin reaches over the network:
 
 - `registry.npmjs.org`: `npx` downloads the pinned `neurarch-mcp` (and, for the edit hook, the
   pinned `neurarch` CLI) the first time they run.

@@ -1,0 +1,29 @@
+{
+  "name": "neurarch",
+  "version": "0.22.2",
+  "description": "The release gate for the open-weight models you run yourself. Before a training launch, a vLLM or SGLang launch, a multi-GPU split or a config edit, Claude checks it with Neurarch's hosted MCP server: peak memory against the card, the smallest card that holds the job, serving flags against the model's own config.json, what changed upstream since the revision you pinned, unpinned Hugging Face downloads, and what a CUDA OOM means. Static configuration only: nothing here runs your model or predicts its quality.",
+  "author": {
+    "name": "neurarch-ai",
+    "url": "https://neurarch.com"
+  },
+  "homepage": "https://github.com/neurarch-ai/neurarch-mcp/tree/main/plugin-hosted",
+  "repository": "https://github.com/neurarch-ai/neurarch-mcp",
+  "license": "MIT",
+  "keywords": [
+    "gpu",
+    "training",
+    "serving",
+    "vllm",
+    "sglang",
+    "huggingface",
+    "oom",
+    "mcp"
+  ],
+  "mcpServers": {
+    "neurarch": {
+      "type": "http",
+      "url": "https://neurarch-mcp.fly.dev/mcp"
+    }
+  },
+  "privacyPolicyUrl": "https://github.com/neurarch-ai/neurarch-mcp#privacy-policy"
+}
