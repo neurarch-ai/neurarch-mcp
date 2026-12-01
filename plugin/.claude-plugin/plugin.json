@@ -6,9 +6,9 @@
     "name": "neurarch-ai",
     "url": "https://neurarch.com"
   },
-  "homepage": "https://github.com/neurarch-ai/neurarch-mcp#claude-code-plugin",
+  "homepage": "https://github.com/neurarch-ai/neurarch-mcp/tree/main/plugin",
   "repository": "https://github.com/neurarch-ai/neurarch-mcp",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "keywords": [
     "gpu",
     "training",
@@ -24,10 +24,17 @@
       "command": "npx",
       "args": [
         "-y",
-        "neurarch-mcp",
+        "neurarch-mcp@0.22.2",
         "--hosted",
         "--hf"
       ]
     }
+  },
+  "network": {
+    "hosts": [
+      "registry.npmjs.org",
+      "huggingface.co",
+      "www.neurarch.com"
+    ]
   }
 }

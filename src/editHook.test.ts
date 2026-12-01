@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runEditHook, editedFile, decideFromGate, type GateRunner } from './editHook.js';
+import { readFile } from 'node:fs/promises';
+import { runEditHook, editedFile, decideFromGate, NEURARCH_CLI_VERSION, type GateRunner } from './editHook.js';
 
 let dir: string;
 beforeAll(async () => {
@@ -55,5 +56,14 @@ describe('the edit hook', () => {
     const d = decideFromGate('/r/a.py', { verdict: 'refuse', because: ['1 high scan finding'], models: [{ id: 'x/y', findings: [{ severity: 'high', message: 'runs code from another repo' }, { severity: 'medium', message: 'not pinned' }] }] });
     expect(d.stderr).toMatch(/runs code from another repo/);
     expect(d.stderr).not.toMatch(/not pinned/);
+  });
+});
+
+describe('the CLI the edit hook runs', () => {
+  it('is pinned to one exact release, never whatever npm calls latest', async () => {
+    expect(NEURARCH_CLI_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    const src = await readFile(new URL('./editHook.ts', import.meta.url), 'utf-8');
+    expect(src).toContain("`neurarch@${NEURARCH_CLI_VERSION}`");
+    expect(src).not.toMatch(/'-y', 'neurarch'/);
   });
 });

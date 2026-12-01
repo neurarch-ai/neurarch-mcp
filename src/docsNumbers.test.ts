@@ -15,7 +15,7 @@ const FILES = [
   'package.json',
   'manifest.json',
   'AGENTS.md',
-  'skills/neurarch-skill/references/neurarch-mcp-tools.md',
+  'plugin/skills/neurarch-skill/references/neurarch-mcp-tools.md',
 ];
 
 const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf-8').replace(/\s+/g, ' ');

@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx -y neurarch-mcp hook --hf",
+            "command": "npx -y neurarch-mcp@0.22.2 hook --hf",
             "timeout": 120
           }
         ]
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx -y neurarch-mcp hook --edit",
+            "command": "npx -y neurarch-mcp@0.22.2 hook --edit",
             "timeout": 120
           }
         ]
