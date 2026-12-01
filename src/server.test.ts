@@ -312,6 +312,27 @@ describe('model_source and zoo: routing', () => {
     expect(named.isError).toBeFalsy();
   });
 
+  it('hosted: the catalogue and the directory walk answer with no model', async () => {
+    // list_architectures is the first call for someone who has no model yet,
+    // and Glama's inspector runs this server --hosted. Both failed with
+    // "started without a model" although neither reads the graph.
+    const server = createMcpServer({
+      getModel: () => { throw new Error('This server was started without a model.'); },
+      ctx: { modelPath: '' }, writeEnabled: false, version: '0.0.0-test',
+    });
+    const client = new Client({ name: 'test', version: '0.0.0' }, { capabilities: {} });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(st), client.connect(ct)]);
+    const zoo = await client.callTool({ name: 'list_architectures', arguments: { query: 'resnet' } });
+    expect(zoo.isError).toBeFalsy();
+    expect(JSON.stringify(zoo.structuredContent ?? zoo.content)).toMatch(/resnet/i);
+    const found = await client.callTool({ name: 'find_models', arguments: { dir, max_files: 50 } });
+    expect(found.isError).toBeFalsy();
+    // With no dir and no model it walks the working directory, not its parent.
+    const here = await client.callTool({ name: 'find_models', arguments: { max_files: 5 } });
+    expect(here.isError).toBeFalsy();
+  });
+
   it('hosted: history answers from a fingerprint alone, and only history gets that licence', async () => {
     // A fingerprint IS the name of a structure, so the missing-model error is
     // the wrong answer to a call that named one. The carve-out is one flag on
