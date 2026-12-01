@@ -6,6 +6,9 @@ All notable changes to `neurarch-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `server.json` carries an icon (`https://www.neurarch.com/icon-512.png`), shown by directories that read the Official MCP Registry.
+
 ## [0.22.3] - 2026-12-01
 
 ### Changed

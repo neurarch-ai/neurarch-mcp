@@ -4,6 +4,9 @@
   "title": "Neurarch",
   "description": "Pre-checks a model change before GPU time or traffic: memory, layout, serving config, pins.",
   "websiteUrl": "https://www.neurarch.com/mcp",
+  "icons": [
+    { "src": "https://www.neurarch.com/icon-512.png", "mimeType": "image/png", "sizes": ["512x512"] }
+  ],
   "repository": {
     "url": "https://github.com/neurarch-ai/neurarch-mcp",
     "source": "github"
