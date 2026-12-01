@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "neurarch",
-      "source": "./plugin",
+      "source": { "source": "git-subdir", "url": "https://github.com/neurarch-ai/neurarch-mcp.git", "path": "plugin", "ref": "stable" },
       "description": "Size a training job before it takes a GPU and pre-check a serving launch: the neurarch-mcp server, a PreToolUse hook that blocks a training launch that will not fit its card or a vLLM / SGLang launch its config refuses, and the neurarch skill.",
       "category": "development",
       "tags": ["gpu", "training", "mcp", "hook"]

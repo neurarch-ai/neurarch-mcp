@@ -72,9 +72,15 @@ describe('Claude Code plugin', () => {
     }
   });
 
-  it('the marketplace lists plugin/ as the plugin', async () => {
+  it('the marketplace serves plugin/ from the stable branch, never from main', async () => {
+    // plugin/ pins neurarch-mcp@<package version>. main carries a version bump before npm has it, so
+    // a marketplace reading main hands new installs a version that does not exist (2026-11-30: main
+    // at 0.22.3, npm at 0.22.2). stable moves to the release commit only after npm publish.
     const m = await json('.claude-plugin/marketplace.json');
     expect(m.name).toBe('neurarch-ai');
-    expect(m.plugins).toEqual([expect.objectContaining({ name: 'neurarch', source: './plugin' })]);
+    expect(m.plugins).toEqual([expect.objectContaining({
+      name: 'neurarch',
+      source: { source: 'git-subdir', url: 'https://github.com/neurarch-ai/neurarch-mcp.git', path: 'plugin', ref: 'stable' },
+    })]);
   });
 });
