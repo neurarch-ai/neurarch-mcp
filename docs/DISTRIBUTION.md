@@ -3,18 +3,22 @@
 Every registry wants the same metadata; it is prepared once here. Order
 matters: the official registry first, because the directories crawl it.
 
-| Where | Mechanism | Status | On each release |
+| Where | Mechanism | Status, probed 2026-11-30 | On each release |
 |---|---|---|---|
-| npm | `npm publish` | **0.16.0 live**, verified 2026-09-09; 2,011 downloads over the previous 30 days, 25 non-zero days. Two commits have landed since (`suggestFixes` in the engine, `inferredEdges`), so the repo is one release ahead of npm | version bump, `npm publish` |
-| Official MCP Registry | `server.json` + `mcp-publisher publish` (GitHub auth for the `io.github.neurarch-ai/*` namespace) | **serving 0.11.0** as of 2026-09-09, five releases behind npm, so every directory that ingests from here shows a description with no `check_design` or `rank_designs` in it. `server.json` in this repo is already at 0.16.0: this is a login and a publish, and it is the highest-leverage hour on this page | bump `version` in both places in `server.json`, republish |
-| Smithery | Now takes an HTTP URL or the `.mcpb`: `npx @smithery/cli mcp publish ./neurarch-mcp-<v>.mcpb -n neurarch-ai/neurarch-mcp` (needs `SMITHERY_API_KEY` from smithery.ai/account/api-keys). `smithery.yaml` kept for the legacy stdio path. | live 2026-09-01: smithery.ai/servers/neurarch-ai/neurarch-mcp (published from `neurarch-mcp-<v>.smithery.mcpb`, which `npm run build:mcpb` now emits alongside the Anthropic one) | `npm run build:mcpb`, then `npx @smithery/cli mcp publish neurarch-mcp-<v>.smithery.mcpb -n neurarch-ai/neurarch-mcp` (`npx @smithery/cli auth login` once per machine) |
-| Glama | `glama.json` in repo root; submitted via Add Server at glama.ai/mcp/servers | submitted 2026-09-01, pending review | nothing |
-| PulseMCP | submissions paused until mid-August 2026; it ingests the Official MCP Registry automatically | will pick us up from the registry | nothing |
-| mcp.so | submission is a $39 paid listing as of 2026-09-01 (mcp.so/submit); it also crawls GitHub on its own | skipped: not worth paying for a 20k-entry directory before there is a reason to | nothing |
-| Docker MCP Catalog | PR to github.com/docker/mcp-registry adding `servers/neurarch-mcp/server.yaml` (below) | [PR #4867](https://github.com/docker/mcp-registry/pull/4867) open | bump the image tag in the PR |
-| Claude Desktop | `.mcpb` from `npm run build:mcpb`, attached to the GitHub release; directory submission via the MCPB Google Form (linked from claude.com/docs/connectors/building/submission; requires README Privacy Policy section + manifest privacy_policies + tool titles, all present since 0.14) | v0.14.0 bundle on the release; form submission pending | rebuild, attach to release |
-| Cursor directory | cursor.directory/plugins/new (scans the repo; skill auto-detected, MCP component added by hand) | submitted 2026-09-01, security scan pending: cursor.directory/plugins/neurarch-mcp | nothing |
-| awesome-mcp-servers | PR to github.com/punkpeye/awesome-mcp-servers (entry below) | [PR #13342](https://github.com/punkpeye/awesome-mcp-servers/pull/13342) open | nothing |
+| npm | `npm publish` of the tarball packed from the release commit | **0.22.2 live** (shasum b4414361). Downloads count tarball fetches, not people: most of each 30-day total falls on release days, when mirrors fetch the new version | version bump PR, merge, pack, `npm publish` (Xin, needs her OTP) |
+| GitHub Release | `gh release create v<version>` on the release commit, both `.mcpb` attached | v0.22.2 (until 2026-11-30 the latest was v0.15.1, so the README's Claude Desktop button handed out a September build) | tag the commit npm was packed from (not `main` after it), attach both `.mcpb` |
+| Hosted (`neurarch-mcp.fly.dev`) | `fly deploy -a neurarch-mcp --remote-only` from the release commit | 0.22.2; `/health` and `initialize` report the version. Does not follow npm on its own | deploy, then read `serverInfo.version` |
+| Official MCP Registry | `server.json` + `mcp-publisher publish` (GitHub device login for `io.github.neurarch-ai/*`; the token expires) | **serving 0.21.0** (2026-10-20). PulseMCP, GitHub's MCP registry and most directories ingest from here, so they show that version's description | after `npm publish` (the registry checks the package exists): `mcp-publisher login github`, `mcp-publisher publish` |
+| Anthropic plugin directory | `plugin-hosted/` submitted at claude.ai/directory/manage, tracking the `stable` branch | validated 2026-11-30, submission waiting on the Compliance step (Xin). Unverified organizations may not ship command hooks or local MCP servers, which is why `plugin/` (hooks, npx server) is not the one submitted | after `npm publish`: `git push origin <release commit>:stable`. `plugin/` pins `neurarch-mcp@<version>`, so `stable` must never point at a version npm does not have |
+| Claude Code marketplace (ours) | `.claude-plugin/marketplace.json` -> `./plugin` | live: `/plugin marketplace add neurarch-ai/neurarch-mcp` | nothing beyond the version bump (`plugin.test.ts` holds the pins to package.json) |
+| Smithery | `npx @smithery/cli mcp publish neurarch-mcp-<v>.smithery.mcpb -n neurarch-ai/neurarch-mcp` (needs `SMITHERY_API_KEY`) | registry record exists but carries the September description; the web page 404s | republish the `.smithery.mcpb` |
+| Glama | `glama.json`; builds from the repo with the Dockerfile settings in its admin | listed and claimed; tool definitions rated A (TDQS 3.7/5, 19 tools, v0.22.3 build), maintenance B | nothing; Glama builds new commits |
+| awesome-mcp-servers | [PR #16599](https://github.com/punkpeye/awesome-mcp-servers/pull/16599) | open; its last blocker (a Glama quality score) is now met, maintainer told 2026-11-30 | re-check the thread within a week and before day 30 |
+| Cursor directory | cursor.directory/plugins/neurarch-mcp, submitted 2026-09-01 | unknown: the page answered 429 when probed | nothing |
+| PulseMCP | ingests the Official MCP Registry | not listed (submissions paused) | nothing |
+| Claude Desktop directory (`.mcpb`) | none: Anthropic no longer accepts MCPB listings; local servers go through plugins | closed channel | nothing |
+| Docker MCP Catalog | [PR #4867](https://github.com/docker/mcp-registry/pull/4867) | open since 2026-09-01 with no reply; no community PR merged since. Treat as dead | nothing |
+| mcp.so | paid listing ($39) | skipped | nothing |
 | VS Code | the `vscode.dev/redirect/mcp/install` badge in the README | live | nothing |
 
 ## PyPI
