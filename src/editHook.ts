@@ -80,12 +80,20 @@ export async function decideEdit(payload: unknown, run: GateRunner, env: Record<
   return decideFromGate(target.file, gate);
 }
 
-/** `npx -y neurarch gate <file> --json` with a deadline; null on anything but a parsed run. */
+/**
+ * The neurarch CLI release the edit hook runs. Pinned for the reason `check_pins` gives everyone
+ * else: `npx -y neurarch` would fetch whatever npm calls latest at the moment of the edit. Raise it
+ * on purpose after a CLI release has been checked with this hook; editHook.test.ts holds it to an
+ * exact version.
+ */
+export const NEURARCH_CLI_VERSION = '0.5.5';
+
+/** `npx -y neurarch@<pinned> gate <file> --json` with a deadline; null on anything but a parsed run. */
 export const npxGate: GateRunner = (file, cwd) => new Promise((done) => {
   let out = '';
   let child;
   try {
-    child = spawn('npx', ['-y', 'neurarch', 'gate', file, '--json'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, NO_COLOR: '1' } });
+    child = spawn('npx', ['-y', `neurarch@${NEURARCH_CLI_VERSION}`, 'gate', file, '--json'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, NO_COLOR: '1' } });
   } catch { done(null); return; }
   const timer = setTimeout(() => { child.kill('SIGKILL'); done(null); }, 100_000);
   child.stdout.on('data', (b: Buffer) => { out += b.toString('utf-8'); });

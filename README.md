@@ -352,11 +352,11 @@ neurarch gate refuses serve.sh as edited (2 launch blockers). The pull request's
 - vllm serve Qwen/Qwen2.5-7B-Instruct -tp 8 --max-model-len 131072: Served length 131072 is past the model's 32768-token context
 ```
 
-The refusal above needs `neurarch` 0.5.1 or later, which checks a launch's layout and context when no card is given; `npx -y neurarch` fetches the newest. It fails open like the Bash hook: a file that names no model, a gate it cannot run, a timeout or any error is silence. `NEURARCH_ALLOW_EDIT=1` turns it off. The plugin below installs it.
+The refusal above needs `neurarch` 0.5.1 or later, which checks a launch's layout and context when no card is given. The hook runs one pinned release (`NEURARCH_CLI_VERSION` in `src/editHook.ts`, 0.5.5), never whatever npm calls latest; 0.22.2 and earlier ran `npx -y neurarch` unpinned. It fails open like the Bash hook: a file that names no model, a gate it cannot run, a timeout or any error is silence. `NEURARCH_ALLOW_EDIT=1` turns it off. The plugin below installs it.
 
 ### Claude Code plugin
 
-The server, the hook above and the [skill](./skills/neurarch-skill/SKILL.md) install together as one Claude Code plugin. This repository is its marketplace:
+The server, the hooks above and the [skill](./plugin/skills/neurarch-skill/SKILL.md) install together as one Claude Code plugin, which lives in [`plugin/`](./plugin). This repository is its marketplace:
 
 ```text
 /plugin marketplace add neurarch-ai/neurarch-mcp
@@ -365,10 +365,10 @@ The server, the hook above and the [skill](./skills/neurarch-skill/SKILL.md) ins
 
 On Claude Code 2.1.275 or later, `/plugin install neurarch --marketplace neurarch-ai/neurarch-mcp` does both in one step. From a shell, the same two steps are `claude plugin marketplace add neurarch-ai/neurarch-mcp` and `claude plugin install neurarch@neurarch-ai`.
 
-What it adds, all from [`.claude-plugin/plugin.json`](./.claude-plugin/plugin.json) and [`hooks/hooks.json`](./hooks/hooks.json):
+What it adds, all from [`plugin/.claude-plugin/plugin.json`](./plugin/.claude-plugin/plugin.json) and [`plugin/hooks/hooks.json`](./plugin/hooks/hooks.json). Every `npx` in them is pinned to this release (`neurarch-mcp@<version>`), so installing the plugin never runs a version nobody checked:
 
-- **The MCP server**, as `npx -y neurarch-mcp --hosted --hf`: no model of its own, so every tool takes `model_path` (a `.py`, a `.neurarch.json`, `zoo:<id>` or `hf:<org/name>`) or `hf_id`. `--hf` lets an `hf:` model read `config.json` from huggingface.co.
-- **The hook**, `npx -y neurarch-mcp hook --hf` before every Bash call, exactly as configured by hand above: training launches are sized, vLLM and SGLang launches are pre-checked.
+- **The MCP server**, as `npx -y neurarch-mcp@<version> --hosted --hf`: no model of its own, so every tool takes `model_path` (a `.py`, a `.neurarch.json`, `zoo:<id>` or `hf:<org/name>`) or `hf_id`. `--hf` lets an `hf:` model read `config.json` from huggingface.co.
+- **The hook**, `npx -y neurarch-mcp@<version> hook --hf` before every Bash call, the same command as configured by hand above: training launches are sized, vLLM and SGLang launches are pre-checked.
 - **The skill**, `/neurarch:neurarch-skill`: size the job before it launches, then the evidence-gated edit loop.
 
 Both commands contact huggingface.co only for a model named by its Hugging Face id. To stay offline, or to point the server at one model, configure the server and the hook by hand as above instead of installing the plugin.
@@ -495,7 +495,7 @@ npm run build:mcpb                                 # the Claude Desktop bundle
 
 CI runs typecheck, build and test on Node 20 and 22. The package vendors from the main Neurarch repo so that it works with no network, no key and no second install: `src/vendor/engine.bundle.mjs` (registry, PyTorch parser, rule set, code generator, HF config converter) and `src/vendor/verifier.bundle.mjs` (five pipeline stages, provenance table, ranker). Both are generated, contract-tested, and asserted to contain no `import` (and, for the verifier, no `fetch`). The MCP SDK (`@modelcontextprotocol/server`, with `@modelcontextprotocol/node` for the HTTP adapter) is the only runtime dependency. `zoo/` is synced from [awesome-llm-model-zoo](https://github.com/neurarch-ai/awesome-llm-model-zoo) with `npm run sync:zoo`.
 
-A new tool is a small, self-contained PR: see [CONTRIBUTING.md](./CONTRIBUTING.md). The agent skill that teaches an evidence-gated edit loop over these tools lives in [`skills/`](./skills/neurarch-skill) (`npx skills add neurarch-ai/neurarch-mcp`).
+A new tool is a small, self-contained PR: see [CONTRIBUTING.md](./CONTRIBUTING.md). The agent skill that teaches an evidence-gated edit loop over these tools lives in [`plugin/skills/`](./plugin/skills/neurarch-skill) (`npx skills add neurarch-ai/neurarch-mcp`).
 
 ## Troubleshooting
 
@@ -565,12 +565,13 @@ This server runs on your machine and is built not to phone home:
 - **Data collection**: none by default. Your model files, graphs and source code are read from your disk and are transmitted by exactly one tool, `plan`, and only when it is called.
 - **`plan` (on request)**: sends the graph you are planning (plus the base graph if you passed `base_path`, and the policy lines from your `.neurarch.yml`) to `POST /api/v1/plan` on `neurarch.com`, which renders the card and returns it. `share` is pinned to false, so nothing is published; the graph is processed to answer that call. Your `NEURARCH_API_KEY` is sent if you set one. No other tool sends your model anywhere.
 - **`history` (on request, needs a key)**: sends an 8-character structural fingerprint of the graph and your `NEURARCH_API_KEY` to `GET /api/v1/history`. The graph itself is never sent, and with no key set the tool makes no request at all.
-- **`NEURARCH_API` (optional)**: points those two tools at a different host; nothing else reads it.
+- **`model_changes` (on request)**: GETs public change records for the model id you ask about from `www.neurarch.com` (`NEURARCH_FEEDS` overrides the host). Only that model id is in the request; nothing about your code is sent.
+- **`NEURARCH_API` (optional)**: points `plan` and `history` at a different host; nothing else reads it.
 - **`--hf` (optional)**: fetches a model's public `config.json` from huggingface.co. What is sent: the repo id you asked for, and your `HF_TOKEN` if you set one (to huggingface.co only). Responses are cached locally under `~/.cache/neurarch-mcp` and can be deleted at any time.
 - **`NEURARCH_REPORT=1` (optional, off by default)**: sends one anonymous structure row per graded graph (`validate_model`, `lint_model`, `check_design`, `plan`) to the Neurarch corpus: a structural fingerprint (8-char hash), a layer-type histogram, an edge count, and (rule id, severity) pairs. The payload format cannot carry your graph, parameter values, layer names, file paths, or any identity. Policy and examples: [neurarch.com/rules.html#data](https://www.neurarch.com/rules.html#data).
 - **The hosted instance** (`neurarch-mcp.fly.dev`) is different by nature: it processes the model text or references a client sends it, in memory, to answer that call. Nothing is stored server-side beyond a one-day `hf:` config cache; there are no accounts and no request logs of graph content. It runs with `NEURARCH_REPORT=1`, so each graded call also sends the anonymous structure row described above; use the local server if you do not want that.
 - **Retention**: the local server stores nothing beyond its local caches. Corpus rows (opt-in) are retained indefinitely as anonymous aggregates.
-- **Third parties**: no data is shared with anyone. The only third-party endpoint ever contacted is huggingface.co, and only under `--hf`; `neurarch.com` is contacted only by `plan`, `history`, and opt-in corpus reporting.
+- **Third parties**: no data is shared with anyone. The only third-party endpoint ever contacted is huggingface.co, and only under `--hf`; `neurarch.com` is contacted only by `plan`, `history`, `model_changes`, and opt-in corpus reporting.
 - **Contact**: neurarch.ai@gmail.com, or [open an issue](https://github.com/neurarch-ai/neurarch-mcp/issues).
 
 The app-wide policy at [neurarch.com/privacy](https://www.neurarch.com/privacy) covers the Neurarch web app; this section covers this server.
