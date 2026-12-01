@@ -59,10 +59,6 @@ describe('Claude Code plugin', () => {
     expect(readme).toContain('"command": "npx -y neurarch-mcp hook --hf"');
   });
 
-  it('declares every host the server and hooks reach', async () => {
-    const plugin = await json('plugin/.claude-plugin/plugin.json');
-    expect(plugin.network.hosts.sort()).toEqual(['huggingface.co', 'registry.npmjs.org', 'www.neurarch.com']);
-  });
 
   it('is a folder the directory accepts: README of 40+ words, the same LICENSE, small text files only', async () => {
     const files = await walk('plugin');

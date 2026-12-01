@@ -30,11 +30,5 @@
       ]
     }
   },
-  "network": {
-    "hosts": [
-      "registry.npmjs.org",
-      "huggingface.co",
-      "www.neurarch.com"
-    ]
-  }
+  "privacyPolicyUrl": "https://github.com/neurarch-ai/neurarch-mcp#privacy-policy"
 }

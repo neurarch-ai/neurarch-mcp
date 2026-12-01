@@ -10,8 +10,10 @@ All notable changes to `neurarch-mcp` are documented here. The format follows
 - The Claude Code plugin moved to `plugin/` (manifest, hooks, skill, README, LICENSE, icon) so it can
   be submitted to Anthropic's plugin directory, which reads one self-contained folder. The
   marketplace now points at `./plugin`; `/plugin install neurarch@neurarch-ai` is unchanged.
-- Every `npx` the plugin declares is pinned to the release (`neurarch-mcp@0.22.2`), and
-  `plugin.json` declares the hosts it reaches (`network.hosts`).
+- Every `npx` the plugin declares is pinned to the release (`neurarch-mcp@0.22.2`).
+- `plugin-hosted/`: the variant for Anthropic's plugin directory, which takes local MCP servers
+  and command hooks only from Verified organizations. It connects to the hosted server
+  (neurarch-mcp.fly.dev) and carries a release-gate skill; nothing runs on the user's machine.
 - The edit hook runs a pinned `neurarch@0.5.5` instead of whatever npm calls latest.
 - The Privacy Policy names `model_changes`, which GETs public change records from
   www.neurarch.com for the model id asked about.
