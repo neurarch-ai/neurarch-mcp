@@ -3918,6 +3918,52 @@ function checkLinearInFeatures(c, inShape) {
   }
   return null;
 }
+var TRAILING_NORMS = /* @__PURE__ */ new Set(["layerNorm", "rmsNorm"]);
+var CHANNEL_NORMS = {
+  batchNorm: "numFeatures",
+  instanceNorm: "numFeatures",
+  groupNorm: "numChannels"
+};
+function isNormWidthLayer(type) {
+  return TRAILING_NORMS.has(type) || type in CHANNEL_NORMS;
+}
+function checkNormWidth(c, inShape) {
+  if (!inShape || inShape.length === 0 || shapeIsInvalid(inShape)) return null;
+  const p = c.params ?? {};
+  const base = { componentId: c.id, componentName: c.name, componentType: c.type, kind: "norm-width-mismatch" };
+  if (TRAILING_NORMS.has(c.type)) {
+    const raw = p.normalizedShape ?? (c.type === "rmsNorm" ? p.dim : void 0);
+    const declared = Array.isArray(raw) ? raw : [raw];
+    if (declared.length === 0 || !declared.every((v) => typeof v === "number" && Number.isFinite(v))) return null;
+    const trailing = inShape.slice(-declared.length);
+    if (trailing.length === declared.length && trailing.every((d, i) => d === declared[i])) return null;
+    if (declared.length === 1 && inShape.length >= 3) {
+      const channel2 = inShape.length === 4 ? inShape[1] : inShape[0];
+      if (declared[0] === channel2) return null;
+    }
+    const want = declared.length === 1 ? String(declared[0]) : `[${declared.join(",")}]`;
+    const got = declared.length === 1 ? String(inShape[inShape.length - 1]) : `[${trailing.join(",")}]`;
+    return {
+      ...base,
+      message: `${c.type} '${c.name}': normalizedShape=${want} but upstream ${declared.length === 1 ? "last dim is" : "trailing dims are"} ${got}; PyTorch fails on the first forward`,
+      expected: declared.length === 1 ? declared[0] : declared,
+      actual: declared.length === 1 ? inShape[inShape.length - 1] : trailing
+    };
+  }
+  const key = CHANNEL_NORMS[c.type];
+  if (!key) return null;
+  const n2 = p[key];
+  if (typeof n2 !== "number" || !Number.isFinite(n2)) return null;
+  const candidates = new Set([inShape[0], inShape[1], inShape[inShape.length - 1]].filter((d) => d !== void 0));
+  if (candidates.has(n2)) return null;
+  const channel = inShape.length === 4 ? inShape[1] : inShape[0];
+  return {
+    ...base,
+    message: `${c.type} '${c.name}': ${key}=${n2} but the input [${inShape.join(",")}] has no axis of that size; PyTorch fails on the first forward`,
+    expected: n2,
+    actual: channel
+  };
+}
 function checkMergeShapes(c, parentShapes) {
   if (parentShapes.length < 2) return null;
   if (ELEMENTWISE_MERGE.has(c.type)) {
@@ -4018,6 +4064,19 @@ function propagateShapes(model) {
   const shapes = /* @__PURE__ */ new Map();
   const issues = [];
   const compById = new Map(model.components.map((c) => [c.id, c]));
+  if (order.length < model.components.length) {
+    const ordered = new Set(order);
+    const stuck = model.components.filter((c) => !ordered.has(c.id));
+    const first = stuck[0];
+    const names = stuck.slice(0, 6).map((c) => `'${c.name}'`).join(", ");
+    issues.push({
+      componentId: first.id,
+      componentName: first.name,
+      componentType: first.type,
+      kind: "graph-cycle",
+      message: `The connections form a cycle: ${stuck.length} layer(s) (${names}${stuck.length > 6 ? ", ..." : ""}) are on it or after it, so a forward pass has no order to run them in.`
+    });
+  }
   const parents = /* @__PURE__ */ new Map();
   for (const c of model.components) parents.set(c.id, []);
   for (const conn of model.connections) parents.get(conn.to)?.push(conn.from);
@@ -4056,6 +4115,10 @@ function propagateShapes(model) {
     if (c.type === "linear" && inShape) {
       const lin = checkLinearInFeatures(c, inShape);
       if (lin) issues.push(lin);
+    }
+    if (isNormWidthLayer(c.type) && inShape) {
+      const nw = checkNormWidth(c, inShape);
+      if (nw) issues.push(nw);
     }
     if (HEAD_DIM_LAYERS.has(c.type) && inShape) {
       const dim = checkAttentionInDim(c, inShape);
@@ -4116,7 +4179,8 @@ var FLOW_DEPENDENT_SHAPE_KINDS = /* @__PURE__ */ new Set([
   "merge-shape-mismatch",
   "attention-in-mismatch",
   "compute-error",
-  "linear-in-mismatch"
+  "linear-in-mismatch",
+  "norm-width-mismatch"
 ]);
 function downstreamOfInferredEdges(model) {
   const roots = model.connections.filter((c) => c.inferred).map((c) => c.to);
@@ -5901,12 +5965,16 @@ function shapeFixHint(s) {
       return `Both inputs to this ${s.componentType} must have the same shape (${both ?? "they differ"}). Insert a Linear/reshape on the mismatched branch so the dimensions line up, or fix the upstream layer that changed the size.`;
     case "linear-in-mismatch":
       return "Set this layer's inFeatures to match the upstream output size (or use the Apply fix).";
+    case "norm-width-mismatch":
+      return "Size this norm to the width it receives (the upstream output size), or use the Apply fix.";
     case "head-dim-divisibility":
       return "embedDim must be divisible by numHeads. Pick a numHeads that divides embedDim (or use the Apply fix).";
     case "gqa-head-divisibility":
       return "numHeads must be divisible by numKVHeads. Adjust one so it divides evenly (or use the Apply fix).";
     case "invalid-output-shape":
       return "This layer produces a non-positive dimension. Check its kernel/stride/padding or out-features so the output stays positive.";
+    case "graph-cycle":
+      return "Remove the connection that feeds a later layer back into an earlier one. A recurrent step belongs inside one layer (LSTM, GRU), not as an edge.";
     case "compute-error":
       return "This layer's parameters are inconsistent and the shape cannot be computed. Open it and check the values.";
     default:
