@@ -4,9 +4,18 @@ All notable changes to `neurarch-mcp` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.22.4] - 2026-12-06
+
+### Fixed
+- `lint_model` and `check_design` block a graph whose connections form a cycle
+  (`graph-cycle`). Before, the layers on the cycle were skipped by shape
+  propagation, so a graph PyTorch cannot run read as clean and "Ready to train"
+  (neurarch #706).
+- A norm layer sized for a width other than the one it receives is flagged
+  (`norm-width-mismatch`, neurarch #704).
 
 ### Changed
+- Vendored engine, verifier and plan bundles rebuilt from neurarch main af8fafec.
 - `server.json` carries an icon (`https://www.neurarch.com/icon-512.png`), shown by directories that read the Official MCP Registry.
 
 ## [0.22.3] - 2026-12-01
