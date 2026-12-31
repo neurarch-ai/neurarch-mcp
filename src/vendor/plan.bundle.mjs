@@ -16374,6 +16374,11 @@ function cardTotalGiB(cardId, nominalGb) {
   if (n2) return { gib: Math.round((n2.mib - TORCH_GAP_MIB) / 1024 * 100) / 100, source: `derived: nvidia-smi ${n2.mib} MiB less the ${Math.round(TORCH_GAP_MIB)} MiB gap measured on H100` };
   return { gib: Math.round(nominalGb * 0.9899 * 100) / 100, source: "derived: nominal GB x 0.9899 (the H100 ratio)" };
 }
+function pythonTokenizerOf(tok) {
+  const m = tok?.auto_map?.AutoTokenizer;
+  const first = Array.isArray(m) ? m.find((x) => typeof x === "string") : m;
+  return typeof first === "string" && first.includes(".") ? first : null;
+}
 function readEngineVersion(v) {
   const m = /^\s*v?(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(v ?? ""));
   return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null;
@@ -18158,6 +18163,15 @@ function checkServeConfigCore(input) {
         title: `The chat template is replaced by ${args.chatTemplate}`,
         detail: `${template ? `The model ships its own template (hash ${templateHash(template)}); ` : ""}the override wins for every chat request. Nothing here renders the two, so whether they produce the same prompt is not checked.`,
         fix: "Render one multi-turn conversation with tool calls through both and diff the prompts before serving."
+      });
+    } else if (!template && pythonTokenizerOf(input.tokenizerConfig)) {
+      add({
+        rule: "template-in-code",
+        area: "template",
+        severity: "info",
+        title: `No Jinja chat template at the repository root: the tokenizer (${pythonTokenizerOf(input.tokenizerConfig)}) is Python in the repository and renders chat itself`,
+        detail: "An engine release that supports this model renders with its own implementation; an older one, or a client that calls apply_chat_template without trust_remote_code, has nothing to render with. Nothing here renders it, so the prompt is not checked.",
+        fix: "Serve it on an engine release that names this model in its notes, and pin the revision: the rendering code is whatever the repository holds at that commit."
       });
     } else if (!template) {
       add({
