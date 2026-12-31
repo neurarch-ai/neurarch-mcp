@@ -4,7 +4,20 @@ All notable changes to `neurarch-mcp` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## [0.22.4] - 2026-12-06
+## [0.22.5] - 2026-12-31
+
+### Fixed
+- `check_pins` reads model ids under YAML keys such as `model_path` and `model_name_or_path`, which it missed
+  (neurarch #718).
+- `check_serving_config` no longer warns that a model "ships no chat template" when its tokenizer is Python in
+  the model repository and renders chat itself (Qwen/Qwen4-35B-A3B). It reports `template-in-code` (info) and
+  says the prompt was not checked (neurarch #767).
+
+### Changed
+- Vendored plan and policy bundles rebuilt from neurarch main 2b72e734 (the policy bundle had not been refreshed in 0.22.4 and moves several neurarch releases at once). Engine and verifier bundles are unchanged
+  from 0.22.4.
+
+## [0.22.4] - 2026-12-06 (not published to npm; shipped as part of 0.22.5)
 
 ### Fixed
 - `lint_model` and `check_design` block a graph whose connections form a cycle

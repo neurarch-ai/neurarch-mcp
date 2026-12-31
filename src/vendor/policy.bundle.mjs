@@ -38,7 +38,8 @@ var POLICY_SCHEMA = {
         gpu: { type: "string", description: "Card a check assumes when the command names none, e.g. h100." },
         cards: { type: "array", items: { type: "string" }, description: "The fleet: the cards a fit is judged against." },
         headroom: { type: "number", minimum: 1, maximum: 2, description: "Multiplier on a predicted peak before it is compared with a card (default 1.15)." },
-        seq_len: { type: "integer", minimum: 1, description: "Tokens per sample a check assumes when the command names none." }
+        seq_len: { type: "integer", minimum: 1, description: "Tokens per sample a check assumes when the command names none." },
+        modelaudit: { type: "boolean", description: "Run ModelAudit (promptfoo/modelaudit, when it is installed) over the weights scan and gate find on this machine, as if --modelaudit were given. --no-modelaudit turns it off for one run." }
       }
     },
     rules: {
@@ -96,10 +97,10 @@ function parseCount(v) {
   const m = /^(\d+(?:\.\d+)?)\s*([kKmMbBtT]|e\d+)?$/.exec(v.trim());
   if (!m) return null;
   const n = Number(m[1]);
-  const s = m[2];
-  if (!s) return n;
-  if (s[0] === "e") return n * 10 ** Number(s.slice(1));
-  return n * { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[s.toLowerCase()];
+  const s2 = m[2];
+  if (!s2) return n;
+  if (s2[0] === "e") return n * 10 ** Number(s2.slice(1));
+  return n * { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[s2.toLowerCase()];
 }
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var strList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
@@ -108,10 +109,10 @@ function dateString(v) {
   if (typeof v === "string") return v.trim();
   return void 0;
 }
-function isValidDate(s) {
-  if (!s || !DATE.test(s)) return false;
-  const d = /* @__PURE__ */ new Date(`${s}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+function isValidDate(s2) {
+  if (!s2 || !DATE.test(s2)) return false;
+  const d = /* @__PURE__ */ new Date(`${s2}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s2;
 }
 function readPolicyDoc(raw, waiverLines = []) {
   const errors = [];
@@ -132,7 +133,7 @@ function readPolicyDoc(raw, waiverLines = []) {
     if (!isObj(raw.defaults)) errors.push("`defaults` must be a mapping");
     else {
       const d = raw.defaults;
-      for (const k of Object.keys(d)) if (!["gpu", "cards", "headroom", "seq_len"].includes(k)) errors.push(`\`defaults\`: unknown key \`${k}\` (gpu, cards, headroom, seq_len)`);
+      for (const k of Object.keys(d)) if (!["gpu", "cards", "headroom", "seq_len", "modelaudit"].includes(k)) errors.push(`\`defaults\`: unknown key \`${k}\` (gpu, cards, headroom, seq_len, modelaudit)`);
       if (d.gpu != null) {
         if (typeof d.gpu === "string") defaults.gpu = d.gpu;
         else errors.push("`defaults.gpu` must be a string");
@@ -144,6 +145,10 @@ function readPolicyDoc(raw, waiverLines = []) {
       if (d.headroom != null) {
         if (typeof d.headroom === "number" && d.headroom >= 1 && d.headroom <= 2) defaults.headroom = d.headroom;
         else errors.push("`defaults.headroom` must be a number from 1 to 2");
+      }
+      if (d.modelaudit != null) {
+        if (typeof d.modelaudit === "boolean") defaults.modelaudit = d.modelaudit;
+        else errors.push("`defaults.modelaudit` must be true or false");
       }
       if (d.seq_len != null) {
         if (Number.isInteger(d.seq_len) && d.seq_len >= 1) defaults.seq_len = d.seq_len;
@@ -207,18 +212,18 @@ function readPolicyDoc(raw, waiverLines = []) {
   if (raw.waivers != null) {
     if (!Array.isArray(raw.waivers)) errors.push("`waivers` must be a list");
     else raw.waivers.forEach((w, i) => {
-      const at = `\`waivers[${i}]\`${waiverLines[i] ? ` (line ${waiverLines[i]})` : ""}`;
+      const at2 = `\`waivers[${i}]\`${waiverLines[i] ? ` (line ${waiverLines[i]})` : ""}`;
       if (!isObj(w)) {
-        errors.push(`${at} must be a mapping`);
+        errors.push(`${at2} must be a mapping`);
         return;
       }
-      for (const k of Object.keys(w)) if (!["rule", "model", "path", "cluster", "reason", "owner", "created", "expires"].includes(k)) errors.push(`${at}: unknown key \`${k}\``);
+      for (const k of Object.keys(w)) if (!["rule", "model", "path", "cluster", "reason", "owner", "created", "expires"].includes(k)) errors.push(`${at2}: unknown key \`${k}\``);
       if (typeof w.rule !== "string" || !RULE_KEY.test(w.rule)) {
-        errors.push(`${at}: \`rule\` must be a rule id (checker/rule)`);
+        errors.push(`${at2}: \`rule\` must be a rule id (checker/rule)`);
         return;
       }
       for (const k of ["model", "path", "cluster", "reason", "owner"]) {
-        if (w[k] != null && typeof w[k] !== "string") errors.push(`${at}: \`${k}\` must be a string`);
+        if (w[k] != null && typeof w[k] !== "string") errors.push(`${at2}: \`${k}\` must be a string`);
       }
       waivers.push({
         rule: w.rule,
@@ -663,7 +668,7 @@ function createNodeAnchors(doc, prefix) {
 }
 
 // node_modules/yaml/browser/dist/doc/applyReviver.js
-function applyReviver(reviver, obj, key, val) {
+function applyReviver(reviver, obj3, key, val) {
   if (val && typeof val === "object") {
     if (Array.isArray(val)) {
       for (let i = 0, len = val.length; i < len; ++i) {
@@ -703,7 +708,7 @@ function applyReviver(reviver, obj, key, val) {
       }
     }
   }
-  return reviver.call(obj, key, val);
+  return reviver.call(obj3, key, val);
 }
 
 // node_modules/yaml/browser/dist/nodes/toJS.js
@@ -755,8 +760,8 @@ var NodeBase = class {
     };
     const res = toJS(this, "", ctx);
     if (typeof onAnchor === "function")
-      for (const { count, res: res2 } of ctx.anchors.values())
-        onAnchor(res2, count);
+      for (const { count: count2, res: res2 } of ctx.anchors.values())
+        onAnchor(res2, count2);
     return typeof reviver === "function" ? applyReviver(reviver, { "": res }, "", res) : res;
   }
 };
@@ -851,13 +856,13 @@ function getAliasCount(doc, node, anchors) {
     const anchor = anchors && source && anchors.get(source);
     return anchor ? anchor.count * anchor.aliasCount : 0;
   } else if (isCollection(node)) {
-    let count = 0;
+    let count2 = 0;
     for (const item of node.items) {
       const c = getAliasCount(doc, item, anchors);
-      if (c > count)
-        count = c;
+      if (c > count2)
+        count2 = c;
     }
-    return count;
+    return count2;
   } else if (isPair(node)) {
     const kc = getAliasCount(doc, node.key, anchors);
     const vc = getAliasCount(doc, node.value, anchors);
@@ -1085,26 +1090,26 @@ var Collection = class extends NodeBase {
 };
 
 // node_modules/yaml/browser/dist/stringify/stringifyComment.js
-var stringifyComment = (str) => str.replace(/^(?!$)(?: $)?/gm, "#");
+var stringifyComment = (str4) => str4.replace(/^(?!$)(?: $)?/gm, "#");
 function indentComment(comment, indent) {
   if (/^\n+$/.test(comment))
     return comment.substring(1);
   return indent ? comment.replace(/^(?! *$)/gm, indent) : comment;
 }
-var lineComment = (str, indent, comment) => str.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str.endsWith(" ") ? "" : " ") + comment;
+var lineComment = (str4, indent, comment) => str4.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str4.endsWith(" ") ? "" : " ") + comment;
 
 // node_modules/yaml/browser/dist/stringify/foldFlowLines.js
 var FOLD_FLOW = "flow";
 var FOLD_BLOCK = "block";
 var FOLD_QUOTED = "quoted";
-function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+function foldFlowLines(text2, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
   if (!lineWidth || lineWidth < 0)
-    return text;
+    return text2;
   if (lineWidth < minContentWidth)
     minContentWidth = 0;
   const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-  if (text.length <= endStep)
-    return text;
+  if (text2.length <= endStep)
+    return text2;
   const folds = [];
   const escapedFolds = {};
   let end = lineWidth - indent.length;
@@ -1121,14 +1126,14 @@ function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth =
   let escStart = -1;
   let escEnd = -1;
   if (mode === FOLD_BLOCK) {
-    i = consumeMoreIndentedLines(text, i, indent.length);
+    i = consumeMoreIndentedLines(text2, i, indent.length);
     if (i !== -1)
       end = i + endStep;
   }
-  for (let ch; ch = text[i += 1]; ) {
+  for (let ch; ch = text2[i += 1]; ) {
     if (mode === FOLD_QUOTED && ch === "\\") {
       escStart = i;
-      switch (text[i + 1]) {
+      switch (text2[i + 1]) {
         case "x":
           i += 3;
           break;
@@ -1145,12 +1150,12 @@ function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth =
     }
     if (ch === "\n") {
       if (mode === FOLD_BLOCK)
-        i = consumeMoreIndentedLines(text, i, indent.length);
+        i = consumeMoreIndentedLines(text2, i, indent.length);
       end = i + indent.length + endStep;
       split = void 0;
     } else {
       if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-        const next = text[i + 1];
+        const next = text2[i + 1];
         if (next && next !== " " && next !== "\n" && next !== "	")
           split = i;
       }
@@ -1162,12 +1167,12 @@ function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth =
         } else if (mode === FOLD_QUOTED) {
           while (prev === " " || prev === "	") {
             prev = ch;
-            ch = text[i += 1];
+            ch = text2[i += 1];
             overflow = true;
           }
           const j = i > escEnd + 1 ? i - 2 : escStart - 1;
           if (escapedFolds[j])
-            return text;
+            return text2;
           folds.push(j);
           escapedFolds[j] = true;
           end = j + endStep;
@@ -1182,39 +1187,39 @@ function foldFlowLines(text, indent, mode = "flow", { indentAtStart, lineWidth =
   if (overflow && onOverflow)
     onOverflow();
   if (folds.length === 0)
-    return text;
+    return text2;
   if (onFold)
     onFold();
-  let res = text.slice(0, folds[0]);
+  let res = text2.slice(0, folds[0]);
   for (let i2 = 0; i2 < folds.length; ++i2) {
     const fold = folds[i2];
-    const end2 = folds[i2 + 1] || text.length;
+    const end2 = folds[i2 + 1] || text2.length;
     if (fold === 0)
       res = `
-${indent}${text.slice(0, end2)}`;
+${indent}${text2.slice(0, end2)}`;
     else {
       if (mode === FOLD_QUOTED && escapedFolds[fold])
-        res += `${text[fold]}\\`;
+        res += `${text2[fold]}\\`;
       res += `
-${indent}${text.slice(fold + 1, end2)}`;
+${indent}${text2.slice(fold + 1, end2)}`;
     }
   }
   return res;
 }
-function consumeMoreIndentedLines(text, i, indent) {
+function consumeMoreIndentedLines(text2, i, indent) {
   let end = i;
   let start = i + 1;
-  let ch = text[start];
+  let ch = text2[start];
   while (ch === " " || ch === "	") {
     if (i < start + indent) {
-      ch = text[++i];
+      ch = text2[++i];
     } else {
       do {
-        ch = text[++i];
+        ch = text2[++i];
       } while (ch && ch !== "\n");
       end = i;
       start = i + 1;
-      ch = text[start];
+      ch = text2[start];
     }
   }
   return end;
@@ -1226,16 +1231,16 @@ var getFoldOptions = (ctx, isBlock2) => ({
   lineWidth: ctx.options.lineWidth,
   minContentWidth: ctx.options.minContentWidth
 });
-var containsDocumentMarker = (str) => /^(%|---|\.\.\.)/m.test(str);
-function lineLengthOverLimit(str, lineWidth, indentLength) {
+var containsDocumentMarker = (str4) => /^(%|---|\.\.\.)/m.test(str4);
+function lineLengthOverLimit(str4, lineWidth, indentLength) {
   if (!lineWidth || lineWidth < 0)
     return false;
   const limit = lineWidth - indentLength;
-  const strLen = str.length;
+  const strLen = str4.length;
   if (strLen <= limit)
     return false;
   for (let i = 0, start = 0; i < strLen; ++i) {
-    if (str[i] === "\n") {
+    if (str4[i] === "\n") {
       if (i - start > limit)
         return true;
       start = i + 1;
@@ -1252,11 +1257,11 @@ function doubleQuotedString(value, ctx) {
   const { implicitKey } = ctx;
   const minMultiLineLength = ctx.options.doubleQuotedMinMultiLineLength;
   const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
-  let str = "";
+  let str4 = "";
   let start = 0;
   for (let i = 0, ch = json[i]; ch; ch = json[++i]) {
     if (ch === " " && json[i + 1] === "\\" && json[i + 2] === "n") {
-      str += json.slice(start, i) + "\\ ";
+      str4 += json.slice(start, i) + "\\ ";
       i += 1;
       start = i;
       ch = "\\";
@@ -1265,38 +1270,38 @@ function doubleQuotedString(value, ctx) {
       switch (json[i + 1]) {
         case "u":
           {
-            str += json.slice(start, i);
+            str4 += json.slice(start, i);
             const code = json.substr(i + 2, 4);
             switch (code) {
               case "0000":
-                str += "\\0";
+                str4 += "\\0";
                 break;
               case "0007":
-                str += "\\a";
+                str4 += "\\a";
                 break;
               case "000b":
-                str += "\\v";
+                str4 += "\\v";
                 break;
               case "001b":
-                str += "\\e";
+                str4 += "\\e";
                 break;
               case "0085":
-                str += "\\N";
+                str4 += "\\N";
                 break;
               case "00a0":
-                str += "\\_";
+                str4 += "\\_";
                 break;
               case "2028":
-                str += "\\L";
+                str4 += "\\L";
                 break;
               case "2029":
-                str += "\\P";
+                str4 += "\\P";
                 break;
               default:
                 if (code.substr(0, 2) === "00")
-                  str += "\\x" + code.substr(2);
+                  str4 += "\\x" + code.substr(2);
                 else
-                  str += json.substr(i, 6);
+                  str4 += json.substr(i, 6);
             }
             i += 5;
             start = i + 1;
@@ -1306,14 +1311,14 @@ function doubleQuotedString(value, ctx) {
           if (implicitKey || json[i + 2] === '"' || json.length < minMultiLineLength) {
             i += 1;
           } else {
-            str += json.slice(start, i) + "\n\n";
+            str4 += json.slice(start, i) + "\n\n";
             while (json[i + 2] === "\\" && json[i + 3] === "n" && json[i + 4] !== '"') {
-              str += "\n";
+              str4 += "\n";
               i += 2;
             }
-            str += indent;
+            str4 += indent;
             if (json[i + 2] === " ")
-              str += "\\";
+              str4 += "\\";
             i += 1;
             start = i + 1;
           }
@@ -1322,8 +1327,8 @@ function doubleQuotedString(value, ctx) {
           i += 1;
       }
   }
-  str = start ? str + json.slice(start) : json;
-  return implicitKey ? str : foldFlowLines(str, indent, FOLD_QUOTED, getFoldOptions(ctx, false));
+  str4 = start ? str4 + json.slice(start) : json;
+  return implicitKey ? str4 : foldFlowLines(str4, indent, FOLD_QUOTED, getFoldOptions(ctx, false));
 }
 function singleQuotedString(value, ctx) {
   if (ctx.options.singleQuote === false || ctx.implicitKey && value.includes("\n") || /[ \t]\n|\n[ \t]/.test(value))
@@ -1451,15 +1456,15 @@ function plainString(item, ctx, onComment, onChompKeep) {
       return quotedString(value, ctx);
     }
   }
-  const str = value.replace(/\n+/g, `$&
+  const str4 = value.replace(/\n+/g, `$&
 ${indent}`);
   if (actualString) {
-    const test = (tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str);
+    const test = (tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str4);
     const { compat, tags } = ctx.doc.schema;
     if (tags.some(test) || compat?.some(test))
       return quotedString(value, ctx);
   }
-  return implicitKey ? str : foldFlowLines(str, indent, FOLD_FLOW, getFoldOptions(ctx, false));
+  return implicitKey ? str4 : foldFlowLines(str4, indent, FOLD_FLOW, getFoldOptions(ctx, false));
 }
 function stringifyString(item, ctx, onComment, onChompKeep) {
   const { implicitKey, inFlow } = ctx;
@@ -1545,10 +1550,10 @@ function getTagObject(tags, item) {
       return match.find((t) => t.format === item.format) ?? match[0];
   }
   let tagObj = void 0;
-  let obj;
+  let obj3;
   if (isScalar(item)) {
-    obj = item.value;
-    let match = tags.filter((t) => t.identify?.(obj));
+    obj3 = item.value;
+    let match = tags.filter((t) => t.identify?.(obj3));
     if (match.length > 1) {
       const testMatch = match.filter((t) => t.test);
       if (testMatch.length > 0)
@@ -1556,11 +1561,11 @@ function getTagObject(tags, item) {
     }
     tagObj = match.find((t) => t.format === item.format) ?? match.find((t) => !t.format);
   } else {
-    obj = item;
-    tagObj = tags.find((t) => t.nodeClass && obj instanceof t.nodeClass);
+    obj3 = item;
+    tagObj = tags.find((t) => t.nodeClass && obj3 instanceof t.nodeClass);
   }
   if (!tagObj) {
-    const name = obj?.constructor?.name ?? (obj === null ? "null" : typeof obj);
+    const name = obj3?.constructor?.name ?? (obj3 === null ? "null" : typeof obj3);
     throw new Error(`Tag not resolved for ${name} value`);
   }
   return tagObj;
@@ -1601,11 +1606,11 @@ function stringify(item, ctx, onComment, onChompKeep) {
   const props = stringifyProps(node, tagObj, ctx);
   if (props.length > 0)
     ctx.indentAtStart = (ctx.indentAtStart ?? 0) + props.length + 1;
-  const str = typeof tagObj.stringify === "function" ? tagObj.stringify(node, ctx, onComment, onChompKeep) : isScalar(node) ? stringifyString(node, ctx, onComment, onChompKeep) : node.toString(ctx, onComment, onChompKeep);
+  const str4 = typeof tagObj.stringify === "function" ? tagObj.stringify(node, ctx, onComment, onChompKeep) : isScalar(node) ? stringifyString(node, ctx, onComment, onChompKeep) : node.toString(ctx, onComment, onChompKeep);
   if (!props)
-    return str;
-  return isScalar(node) || str[0] === "{" || str[0] === "[" ? `${props} ${str}` : `${props}
-${ctx.indent}${str}`;
+    return str4;
+  return isScalar(node) || str4[0] === "{" || str4[0] === "[" ? `${props} ${str4}` : `${props}
+${ctx.indent}${str4}`;
 }
 
 // node_modules/yaml/browser/dist/stringify/stringifyPair.js
@@ -1629,8 +1634,8 @@ function stringifyPair({ key, value }, ctx, onComment, onChompKeep) {
   });
   let keyCommentDone = false;
   let chompKeep = false;
-  let str = stringify(key, ctx, () => keyCommentDone = true, () => chompKeep = true);
-  if (!explicitKey && !ctx.inFlow && str.length > 1024) {
+  let str4 = stringify(key, ctx, () => keyCommentDone = true, () => chompKeep = true);
+  if (!explicitKey && !ctx.inFlow && str4.length > 1024) {
     if (simpleKeys)
       throw new Error("With simple keys, single line scalar must not span more than 1024 characters");
     explicitKey = true;
@@ -1639,27 +1644,27 @@ function stringifyPair({ key, value }, ctx, onComment, onChompKeep) {
     if (allNullValues || value == null) {
       if (keyCommentDone && onComment)
         onComment();
-      return str === "" ? "?" : explicitKey ? `? ${str}` : str;
+      return str4 === "" ? "?" : explicitKey ? `? ${str4}` : str4;
     }
   } else if (allNullValues && !simpleKeys || value == null && explicitKey) {
-    str = `? ${str}`;
+    str4 = `? ${str4}`;
     if (keyComment && !keyCommentDone) {
-      str += lineComment(str, ctx.indent, commentString(keyComment));
+      str4 += lineComment(str4, ctx.indent, commentString(keyComment));
     } else if (chompKeep && onChompKeep)
       onChompKeep();
-    return str;
+    return str4;
   }
   if (keyCommentDone)
     keyComment = null;
   if (explicitKey) {
     if (keyComment)
-      str += lineComment(str, ctx.indent, commentString(keyComment));
-    str = `? ${str}
+      str4 += lineComment(str4, ctx.indent, commentString(keyComment));
+    str4 = `? ${str4}
 ${indent}:`;
   } else {
-    str = `${str}:`;
+    str4 = `${str4}:`;
     if (keyComment)
-      str += lineComment(str, ctx.indent, commentString(keyComment));
+      str4 += lineComment(str4, ctx.indent, commentString(keyComment));
   }
   let vsb, vcb, valueComment;
   if (isNode(value)) {
@@ -1675,7 +1680,7 @@ ${indent}:`;
   }
   ctx.implicitKey = false;
   if (!explicitKey && !keyComment && isScalar(value))
-    ctx.indentAtStart = str.length + 1;
+    ctx.indentAtStart = str4.length + 1;
   chompKeep = false;
   if (!indentSeq && indentStep.length >= 2 && !ctx.inFlow && !explicitKey && isSeq(value) && !value.flow && !value.tag && !value.anchor) {
     ctx.indent = ctx.indent.substring(2);
@@ -1719,16 +1724,16 @@ ${ctx.indent}`;
   } else if (valueStr === "" || valueStr[0] === "\n") {
     ws = "";
   }
-  str += ws + valueStr;
+  str4 += ws + valueStr;
   if (ctx.inFlow) {
     if (valueCommentDone && onComment)
       onComment();
   } else if (valueComment && !valueCommentDone) {
-    str += lineComment(str, ctx.indent, commentString(valueComment));
+    str4 += lineComment(str4, ctx.indent, commentString(valueComment));
   } else if (chompKeep && onChompKeep) {
     onChompKeep();
   }
-  return str;
+  return str4;
 }
 
 // node_modules/yaml/browser/dist/log.js
@@ -1899,31 +1904,31 @@ function stringifyBlockCollection({ comment, items }, ctx, { blockItemPrefix, fl
       }
     }
     chompKeep = false;
-    let str2 = stringify(item, itemCtx, () => comment2 = null, () => chompKeep = true);
+    let str5 = stringify(item, itemCtx, () => comment2 = null, () => chompKeep = true);
     if (comment2)
-      str2 += lineComment(str2, itemIndent, commentString(comment2));
+      str5 += lineComment(str5, itemIndent, commentString(comment2));
     if (chompKeep && comment2)
       chompKeep = false;
-    lines.push(blockItemPrefix + str2);
+    lines.push(blockItemPrefix + str5);
   }
-  let str;
+  let str4;
   if (lines.length === 0) {
-    str = flowChars.start + flowChars.end;
+    str4 = flowChars.start + flowChars.end;
   } else {
-    str = lines[0];
+    str4 = lines[0];
     for (let i = 1; i < lines.length; ++i) {
       const line = lines[i];
-      str += line ? `
+      str4 += line ? `
 ${indent}${line}` : "\n";
     }
   }
   if (comment) {
-    str += "\n" + indentComment(commentString(comment), indent);
+    str4 += "\n" + indentComment(commentString(comment), indent);
     if (onComment)
       onComment();
   } else if (chompKeep && onChompKeep)
     onChompKeep();
-  return str;
+  return str4;
 }
 function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
   const { indent, indentStep, flowCollectionPadding: fcPadding, options: { commentString } } = ctx;
@@ -1966,21 +1971,21 @@ function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
     }
     if (comment)
       reqNewline = true;
-    let str = stringify(item, itemCtx, () => comment = null);
-    reqNewline || (reqNewline = lines.length > linesAtValue || str.includes("\n"));
+    let str4 = stringify(item, itemCtx, () => comment = null);
+    reqNewline || (reqNewline = lines.length > linesAtValue || str4.includes("\n"));
     if (i < items.length - 1) {
-      str += ",";
+      str4 += ",";
     } else if (ctx.options.trailingComma) {
       if (ctx.options.lineWidth > 0) {
-        reqNewline || (reqNewline = lines.reduce((sum, line) => sum + line.length + 2, 2) + (str.length + 2) > ctx.options.lineWidth);
+        reqNewline || (reqNewline = lines.reduce((sum2, line) => sum2 + line.length + 2, 2) + (str4.length + 2) > ctx.options.lineWidth);
       }
       if (reqNewline) {
-        str += ",";
+        str4 += ",";
       }
     }
     if (comment)
-      str += lineComment(str, itemIndent, commentString(comment));
-    lines.push(str);
+      str4 += lineComment(str4, itemIndent, commentString(comment));
+    lines.push(str4);
     linesAtValue = lines.length;
   }
   const { start, end } = flowChars;
@@ -1988,15 +1993,15 @@ function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
     return start + end;
   } else {
     if (!reqNewline) {
-      const len = lines.reduce((sum, line) => sum + line.length + 2, 2);
+      const len = lines.reduce((sum2, line) => sum2 + line.length + 2, 2);
       reqNewline = ctx.options.lineWidth > 0 && len > ctx.options.lineWidth;
     }
     if (reqNewline) {
-      let str = start;
+      let str4 = start;
       for (const line of lines)
-        str += line ? `
+        str4 += line ? `
 ${indentStep}${indent}${line}` : "\n";
-      return `${str}
+      return `${str4}
 ${indent}${end}`;
     } else {
       return `${start}${fcPadding}${lines.join(" ")}${fcPadding}${end}`;
@@ -2037,23 +2042,23 @@ var YAMLMap = class extends Collection {
    * A generic collection parsing method that can be extended
    * to other node classes that inherit from YAMLMap
    */
-  static from(schema4, obj, ctx) {
+  static from(schema4, obj3, ctx) {
     const { keepUndefined, replacer } = ctx;
     const map2 = new this(schema4);
     const add = (key, value) => {
       if (typeof replacer === "function")
-        value = replacer.call(obj, key, value);
+        value = replacer.call(obj3, key, value);
       else if (Array.isArray(replacer) && !replacer.includes(key))
         return;
       if (value !== void 0 || keepUndefined)
         map2.items.push(createPair(key, value, ctx));
     };
-    if (obj instanceof Map) {
-      for (const [key, value] of obj)
+    if (obj3 instanceof Map) {
+      for (const [key, value] of obj3)
         add(key, value);
-    } else if (obj && typeof obj === "object") {
-      for (const key of Object.keys(obj))
-        add(key, obj[key]);
+    } else if (obj3 && typeof obj3 === "object") {
+      for (const key of Object.keys(obj3))
+        add(key, obj3[key]);
     }
     if (typeof schema4.sortMapEntries === "function") {
       map2.items.sort(schema4.sortMapEntries);
@@ -2154,7 +2159,7 @@ var map = {
       onError("Expected a mapping for this tag");
     return map2;
   },
-  createNode: (schema4, obj, ctx) => YAMLMap.from(schema4, obj, ctx)
+  createNode: (schema4, obj3, ctx) => YAMLMap.from(schema4, obj3, ctx)
 };
 
 // node_modules/yaml/browser/dist/nodes/YAMLSeq.js
@@ -2238,15 +2243,15 @@ var YAMLSeq = class extends Collection {
       onComment
     });
   }
-  static from(schema4, obj, ctx) {
+  static from(schema4, obj3, ctx) {
     const { replacer } = ctx;
     const seq2 = new this(schema4);
-    if (obj && Symbol.iterator in Object(obj)) {
+    if (obj3 && Symbol.iterator in Object(obj3)) {
       let i = 0;
-      for (let it of obj) {
+      for (let it of obj3) {
         if (typeof replacer === "function") {
-          const key = obj instanceof Set ? it : String(i++);
-          it = replacer.call(obj, key, it);
+          const key = obj3 instanceof Set ? it : String(i++);
+          it = replacer.call(obj3, key, it);
         }
         seq2.items.push(createNode(it, void 0, ctx));
       }
@@ -2272,7 +2277,7 @@ var seq = {
       onError("Expected a sequence for this tag");
     return seq2;
   },
-  createNode: (schema4, obj, ctx) => YAMLSeq.from(schema4, obj, ctx)
+  createNode: (schema4, obj3, ctx) => YAMLSeq.from(schema4, obj3, ctx)
 };
 
 // node_modules/yaml/browser/dist/schema/common/string.js
@@ -2280,7 +2285,7 @@ var string = {
   identify: (value) => typeof value === "string",
   default: true,
   tag: "tag:yaml.org,2002:str",
-  resolve: (str) => str,
+  resolve: (str4) => str4,
   stringify(item, ctx, onComment, onChompKeep) {
     ctx = Object.assign({ actualString: true }, ctx);
     return stringifyString(item, ctx, onComment, onChompKeep);
@@ -2304,7 +2309,7 @@ var boolTag = {
   default: true,
   tag: "tag:yaml.org,2002:bool",
   test: /^(?:[Tt]rue|TRUE|[Ff]alse|FALSE)$/,
-  resolve: (str) => new Scalar(str[0] === "t" || str[0] === "T"),
+  resolve: (str4) => new Scalar(str4[0] === "t" || str4[0] === "T"),
   stringify({ source, value }, ctx) {
     if (source && boolTag.test.test(source)) {
       const sv = source[0] === "t" || source[0] === "T";
@@ -2319,9 +2324,9 @@ var boolTag = {
 function stringifyNumber({ format, minFractionDigits, tag, value }) {
   if (typeof value === "bigint")
     return String(value);
-  const num = typeof value === "number" ? value : Number(value);
-  if (!isFinite(num))
-    return isNaN(num) ? ".nan" : num < 0 ? "-.inf" : ".inf";
+  const num3 = typeof value === "number" ? value : Number(value);
+  if (!isFinite(num3))
+    return isNaN(num3) ? ".nan" : num3 < 0 ? "-.inf" : ".inf";
   let n = Object.is(value, -0) ? "-0" : JSON.stringify(value);
   if (!format && minFractionDigits && (!tag || tag === "tag:yaml.org,2002:float") && /^-?\d/.test(n) && !n.includes("e")) {
     let i = n.indexOf(".");
@@ -2342,7 +2347,7 @@ var floatNaN = {
   default: true,
   tag: "tag:yaml.org,2002:float",
   test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
-  resolve: (str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
+  resolve: (str4) => str4.slice(-3).toLowerCase() === "nan" ? NaN : str4[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
   stringify: stringifyNumber
 };
 var floatExp = {
@@ -2351,10 +2356,10 @@ var floatExp = {
   tag: "tag:yaml.org,2002:float",
   format: "EXP",
   test: /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$/,
-  resolve: (str) => parseFloat(str),
+  resolve: (str4) => parseFloat(str4),
   stringify(node) {
-    const num = Number(node.value);
-    return isFinite(num) ? num.toExponential() : stringifyNumber(node);
+    const num3 = Number(node.value);
+    return isFinite(num3) ? num3.toExponential() : stringifyNumber(node);
   }
 };
 var float = {
@@ -2362,11 +2367,11 @@ var float = {
   default: true,
   tag: "tag:yaml.org,2002:float",
   test: /^[-+]?(?:\.[0-9]+|[0-9]+\.[0-9]*)$/,
-  resolve(str) {
-    const node = new Scalar(parseFloat(str));
-    const dot = str.indexOf(".");
-    if (dot !== -1 && str[str.length - 1] === "0")
-      node.minFractionDigits = str.length - dot - 1;
+  resolve(str4) {
+    const node = new Scalar(parseFloat(str4));
+    const dot = str4.indexOf(".");
+    if (dot !== -1 && str4[str4.length - 1] === "0")
+      node.minFractionDigits = str4.length - dot - 1;
     return node;
   },
   stringify: stringifyNumber
@@ -2374,7 +2379,7 @@ var float = {
 
 // node_modules/yaml/browser/dist/schema/core/int.js
 var intIdentify = (value) => typeof value === "bigint" || Number.isInteger(value);
-var intResolve = (str, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str.substring(offset), radix);
+var intResolve = (str4, offset, radix, { intAsBigInt }) => intAsBigInt ? BigInt(str4) : parseInt(str4.substring(offset), radix);
 function intStringify(node, radix, prefix) {
   const { value } = node;
   if (intIdentify(value) && value >= 0)
@@ -2387,7 +2392,7 @@ var intOct = {
   tag: "tag:yaml.org,2002:int",
   format: "OCT",
   test: /^0o[0-7]+$/,
-  resolve: (str, _onError, opt) => intResolve(str, 2, 8, opt),
+  resolve: (str4, _onError, opt) => intResolve(str4, 2, 8, opt),
   stringify: (node) => intStringify(node, 8, "0o")
 };
 var int = {
@@ -2395,7 +2400,7 @@ var int = {
   default: true,
   tag: "tag:yaml.org,2002:int",
   test: /^[-+]?[0-9]+$/,
-  resolve: (str, _onError, opt) => intResolve(str, 0, 10, opt),
+  resolve: (str4, _onError, opt) => intResolve(str4, 0, 10, opt),
   stringify: stringifyNumber
 };
 var intHex = {
@@ -2404,7 +2409,7 @@ var intHex = {
   tag: "tag:yaml.org,2002:int",
   format: "HEX",
   test: /^0x[0-9a-fA-F]+$/,
-  resolve: (str, _onError, opt) => intResolve(str, 2, 16, opt),
+  resolve: (str4, _onError, opt) => intResolve(str4, 2, 16, opt),
   stringify: (node) => intStringify(node, 16, "0x")
 };
 
@@ -2433,7 +2438,7 @@ var jsonScalars = [
     identify: (value) => typeof value === "string",
     default: true,
     tag: "tag:yaml.org,2002:str",
-    resolve: (str) => str,
+    resolve: (str4) => str4,
     stringify: stringifyJSON
   },
   {
@@ -2450,7 +2455,7 @@ var jsonScalars = [
     default: true,
     tag: "tag:yaml.org,2002:bool",
     test: /^true$|^false$/,
-    resolve: (str) => str === "true",
+    resolve: (str4) => str4 === "true",
     stringify: stringifyJSON
   },
   {
@@ -2458,7 +2463,7 @@ var jsonScalars = [
     default: true,
     tag: "tag:yaml.org,2002:int",
     test: /^-?(?:0|[1-9][0-9]*)$/,
-    resolve: (str, _onError, { intAsBigInt }) => intAsBigInt ? BigInt(str) : parseInt(str, 10),
+    resolve: (str4, _onError, { intAsBigInt }) => intAsBigInt ? BigInt(str4) : parseInt(str4, 10),
     stringify: ({ value }) => intIdentify2(value) ? value.toString() : JSON.stringify(value)
   },
   {
@@ -2466,7 +2471,7 @@ var jsonScalars = [
     default: true,
     tag: "tag:yaml.org,2002:float",
     test: /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?$/,
-    resolve: (str) => parseFloat(str),
+    resolve: (str4) => parseFloat(str4),
     stringify: stringifyJSON
   }
 ];
@@ -2474,9 +2479,9 @@ var jsonError = {
   default: true,
   tag: "",
   test: /^/,
-  resolve(str, onError) {
-    onError(`Unresolved plain scalar ${JSON.stringify(str)}`);
-    return str;
+  resolve(str4, onError) {
+    onError(`Unresolved plain scalar ${JSON.stringify(str4)}`);
+    return str4;
   }
 };
 var schema2 = [map, seq].concat(jsonScalars, jsonError);
@@ -2497,10 +2502,10 @@ var binary = {
    */
   resolve(src, onError) {
     if (typeof atob === "function") {
-      const str = atob(src.replace(/[\n\r]/g, ""));
-      const buffer = new Uint8Array(str.length);
-      for (let i = 0; i < str.length; ++i)
-        buffer[i] = str.charCodeAt(i);
+      const str4 = atob(src.replace(/[\n\r]/g, ""));
+      const buffer = new Uint8Array(str4.length);
+      for (let i = 0; i < str4.length; ++i)
+        buffer[i] = str4.charCodeAt(i);
       return buffer;
     } else {
       onError("This environment does not support reading binary tags; either Buffer or atob is required");
@@ -2511,26 +2516,26 @@ var binary = {
     if (!value)
       return "";
     const buf = value;
-    let str;
+    let str4;
     if (typeof btoa === "function") {
-      let s = "";
+      let s2 = "";
       for (let i = 0; i < buf.length; ++i)
-        s += String.fromCharCode(buf[i]);
-      str = btoa(s);
+        s2 += String.fromCharCode(buf[i]);
+      str4 = btoa(s2);
     } else {
       throw new Error("This environment does not support writing binary tags; either Buffer or btoa is required");
     }
     type ?? (type = Scalar.BLOCK_LITERAL);
     if (type !== Scalar.QUOTE_DOUBLE) {
       const lineWidth = Math.max(ctx.options.lineWidth - ctx.indent.length, ctx.options.minContentWidth);
-      const n = Math.ceil(str.length / lineWidth);
+      const n = Math.ceil(str4.length / lineWidth);
       const lines = new Array(n);
       for (let i = 0, o = 0; i < n; ++i, o += lineWidth) {
-        lines[i] = str.substr(o, lineWidth);
+        lines[i] = str4.substr(o, lineWidth);
       }
-      str = lines.join(type === Scalar.BLOCK_LITERAL ? "\n" : " ");
+      str4 = lines.join(type === Scalar.BLOCK_LITERAL ? "\n" : " ");
     }
-    return stringifyString({ comment, type, value: str }, ctx, onComment, onChompKeep);
+    return stringifyString({ comment, type, value: str4 }, ctx, onComment, onChompKeep);
   }
 };
 
@@ -2696,7 +2701,7 @@ var floatNaN2 = {
   default: true,
   tag: "tag:yaml.org,2002:float",
   test: /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/,
-  resolve: (str) => str.slice(-3).toLowerCase() === "nan" ? NaN : str[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
+  resolve: (str4) => str4.slice(-3).toLowerCase() === "nan" ? NaN : str4[0] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY,
   stringify: stringifyNumber
 };
 var floatExp2 = {
@@ -2705,10 +2710,10 @@ var floatExp2 = {
   tag: "tag:yaml.org,2002:float",
   format: "EXP",
   test: /^[-+]?(?:[0-9][0-9_]*)?(?:\.[0-9_]*)?[eE][-+]?[0-9]+$/,
-  resolve: (str) => parseFloat(str.replace(/_/g, "")),
+  resolve: (str4) => parseFloat(str4.replace(/_/g, "")),
   stringify(node) {
-    const num = Number(node.value);
-    return isFinite(num) ? num.toExponential() : stringifyNumber(node);
+    const num3 = Number(node.value);
+    return isFinite(num3) ? num3.toExponential() : stringifyNumber(node);
   }
 };
 var float2 = {
@@ -2716,11 +2721,11 @@ var float2 = {
   default: true,
   tag: "tag:yaml.org,2002:float",
   test: /^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*$/,
-  resolve(str) {
-    const node = new Scalar(parseFloat(str.replace(/_/g, "")));
-    const dot = str.indexOf(".");
+  resolve(str4) {
+    const node = new Scalar(parseFloat(str4.replace(/_/g, "")));
+    const dot = str4.indexOf(".");
     if (dot !== -1) {
-      const f = str.substring(dot + 1).replace(/_/g, "");
+      const f = str4.substring(dot + 1).replace(/_/g, "");
       if (f[f.length - 1] === "0")
         node.minFractionDigits = f.length;
     }
@@ -2731,34 +2736,34 @@ var float2 = {
 
 // node_modules/yaml/browser/dist/schema/yaml-1.1/int.js
 var intIdentify3 = (value) => typeof value === "bigint" || Number.isInteger(value);
-function intResolve2(str, offset, radix, { intAsBigInt }) {
-  const sign = str[0];
+function intResolve2(str4, offset, radix, { intAsBigInt }) {
+  const sign = str4[0];
   if (sign === "-" || sign === "+")
     offset += 1;
-  str = str.substring(offset).replace(/_/g, "");
+  str4 = str4.substring(offset).replace(/_/g, "");
   if (intAsBigInt) {
     switch (radix) {
       case 2:
-        str = `0b${str}`;
+        str4 = `0b${str4}`;
         break;
       case 8:
-        str = `0o${str}`;
+        str4 = `0o${str4}`;
         break;
       case 16:
-        str = `0x${str}`;
+        str4 = `0x${str4}`;
         break;
     }
-    const n2 = BigInt(str);
+    const n2 = BigInt(str4);
     return sign === "-" ? BigInt(-1) * n2 : n2;
   }
-  const n = parseInt(str, radix);
+  const n = parseInt(str4, radix);
   return sign === "-" ? -1 * n : n;
 }
 function intStringify2(node, radix, prefix) {
   const { value } = node;
   if (intIdentify3(value)) {
-    const str = value.toString(radix);
-    return value < 0 ? "-" + prefix + str.substr(1) : prefix + str;
+    const str4 = value.toString(radix);
+    return value < 0 ? "-" + prefix + str4.substr(1) : prefix + str4;
   }
   return stringifyNumber(node);
 }
@@ -2768,7 +2773,7 @@ var intBin = {
   tag: "tag:yaml.org,2002:int",
   format: "BIN",
   test: /^[-+]?0b[0-1_]+$/,
-  resolve: (str, _onError, opt) => intResolve2(str, 2, 2, opt),
+  resolve: (str4, _onError, opt) => intResolve2(str4, 2, 2, opt),
   stringify: (node) => intStringify2(node, 2, "0b")
 };
 var intOct2 = {
@@ -2777,7 +2782,7 @@ var intOct2 = {
   tag: "tag:yaml.org,2002:int",
   format: "OCT",
   test: /^[-+]?0[0-7_]+$/,
-  resolve: (str, _onError, opt) => intResolve2(str, 1, 8, opt),
+  resolve: (str4, _onError, opt) => intResolve2(str4, 1, 8, opt),
   stringify: (node) => intStringify2(node, 8, "0")
 };
 var int2 = {
@@ -2785,7 +2790,7 @@ var int2 = {
   default: true,
   tag: "tag:yaml.org,2002:int",
   test: /^[-+]?[0-9][0-9_]*$/,
-  resolve: (str, _onError, opt) => intResolve2(str, 0, 10, opt),
+  resolve: (str4, _onError, opt) => intResolve2(str4, 0, 10, opt),
   stringify: stringifyNumber
 };
 var intHex2 = {
@@ -2794,7 +2799,7 @@ var intHex2 = {
   tag: "tag:yaml.org,2002:int",
   format: "HEX",
   test: /^[-+]?0x[0-9a-fA-F_]+$/,
-  resolve: (str, _onError, opt) => intResolve2(str, 2, 16, opt),
+  resolve: (str4, _onError, opt) => intResolve2(str4, 2, 16, opt),
   stringify: (node) => intStringify2(node, 16, "0x")
 };
 
@@ -2878,26 +2883,26 @@ var set = {
 };
 
 // node_modules/yaml/browser/dist/schema/yaml-1.1/timestamp.js
-function parseSexagesimal(str, asBigInt) {
-  const sign = str[0];
-  const parts = sign === "-" || sign === "+" ? str.substring(1) : str;
-  const num = (n) => asBigInt ? BigInt(n) : Number(n);
-  const res = parts.replace(/_/g, "").split(":").reduce((res2, p) => res2 * num(60) + num(p), num(0));
-  return sign === "-" ? num(-1) * res : res;
+function parseSexagesimal(str4, asBigInt) {
+  const sign = str4[0];
+  const parts = sign === "-" || sign === "+" ? str4.substring(1) : str4;
+  const num3 = (n) => asBigInt ? BigInt(n) : Number(n);
+  const res = parts.replace(/_/g, "").split(":").reduce((res2, p) => res2 * num3(60) + num3(p), num3(0));
+  return sign === "-" ? num3(-1) * res : res;
 }
 function stringifySexagesimal(node) {
   let { value } = node;
-  let num = (n) => n;
+  let num3 = (n) => n;
   if (typeof value === "bigint")
-    num = (n) => BigInt(n);
+    num3 = (n) => BigInt(n);
   else if (isNaN(value) || !isFinite(value))
     return stringifyNumber(node);
   let sign = "";
   if (value < 0) {
     sign = "-";
-    value *= num(-1);
+    value *= num3(-1);
   }
-  const _60 = num(60);
+  const _60 = num3(60);
   const parts = [value % _60];
   if (value < 60) {
     parts.unshift(0);
@@ -2917,7 +2922,7 @@ var intTime = {
   tag: "tag:yaml.org,2002:int",
   format: "TIME",
   test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+$/,
-  resolve: (str, _onError, { intAsBigInt }) => parseSexagesimal(str, intAsBigInt),
+  resolve: (str4, _onError, { intAsBigInt }) => parseSexagesimal(str4, intAsBigInt),
   stringify: stringifySexagesimal
 };
 var floatTime = {
@@ -2926,7 +2931,7 @@ var floatTime = {
   tag: "tag:yaml.org,2002:float",
   format: "TIME",
   test: /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*$/,
-  resolve: (str) => parseSexagesimal(str, false),
+  resolve: (str4) => parseSexagesimal(str4, false),
   stringify: stringifySexagesimal
 };
 var timestamp = {
@@ -2937,13 +2942,13 @@ var timestamp = {
   // may be omitted altogether, resulting in a date format. In such a case, the time part is
   // assumed to be 00:00:00Z (start of day, UTC).
   test: RegExp("^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})(?:(?:t|T|[ \\t]+)([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2}(\\.[0-9]+)?)(?:[ \\t]*(Z|[-+][012]?[0-9](?::[0-9]{2})?))?)?$"),
-  resolve(str) {
-    const match = str.match(timestamp.test);
+  resolve(str4) {
+    const match = str4.match(timestamp.test);
     if (!match)
       throw new Error("!!timestamp expects a date, starting with yyyy-mm-dd");
-    const [, year, month, day, hour, minute, second] = match.map(Number);
+    const [, year, month, day3, hour, minute, second] = match.map(Number);
     const millisec = match[7] ? Number((match[7] + "00").substr(1, 3)) : 0;
-    let date = Date.UTC(year, month - 1, day, hour || 0, minute || 0, second || 0, millisec);
+    let date = Date.UTC(year, month - 1, day3, hour || 0, minute || 0, second || 0, millisec);
     const tz = match[8];
     if (tz && tz !== "Z") {
       let d = parseSexagesimal(tz, false);
@@ -3406,8 +3411,8 @@ var Document = class _Document {
     };
     const res = toJS(this.contents, jsonArg ?? "", ctx);
     if (typeof onAnchor === "function")
-      for (const { count, res: res2 } of ctx.anchors.values())
-        onAnchor(res2, count);
+      for (const { count: count2, res: res2 } of ctx.anchors.values())
+        onAnchor(res2, count2);
     return typeof reviver === "function" ? applyReviver(reviver, { "": res }, "", res) : res;
   }
   /**
@@ -3424,8 +3429,8 @@ var Document = class _Document {
     if (this.errors.length > 0)
       throw new Error("Document with errors cannot be stringified");
     if ("indent" in options && (!Number.isInteger(options.indent) || Number(options.indent) <= 0)) {
-      const s = JSON.stringify(options.indent);
-      throw new Error(`"indent" option must be a positive integer, not ${s}`);
+      const s2 = JSON.stringify(options.indent);
+      throw new Error(`"indent" option must be a positive integer, not ${s2}`);
     }
     return stringifyDocument(this, options);
   }
@@ -3456,14 +3461,14 @@ var YAMLWarning = class extends YAMLError {
     super("YAMLWarning", pos, code, message);
   }
 };
-var prettifyError = (src, lc) => (error) => {
+var prettifyError = (src, lc2) => (error) => {
   if (error.pos[0] === -1)
     return;
-  error.linePos = error.pos.map((pos) => lc.linePos(pos));
+  error.linePos = error.pos.map((pos) => lc2.linePos(pos));
   const { line, col } = error.linePos[0];
   error.message += ` at line ${line}, column ${col}`;
   let ci = col - 1;
-  let lineStr = src.substring(lc.lineStarts[line - 1], lc.lineStarts[line]).replace(/[\n\r]+$/, "");
+  let lineStr = src.substring(lc2.lineStarts[line - 1], lc2.lineStarts[line]).replace(/[\n\r]+$/, "");
   if (ci >= 60 && lineStr.length > 80) {
     const trimStart = Math.min(ci - 39, lineStr.length - 79);
     lineStr = "\u2026" + lineStr.substring(trimStart);
@@ -3472,18 +3477,18 @@ var prettifyError = (src, lc) => (error) => {
   if (lineStr.length > 80)
     lineStr = lineStr.substring(0, 79) + "\u2026";
   if (line > 1 && /^ *$/.test(lineStr.substring(0, ci))) {
-    let prev = src.substring(lc.lineStarts[line - 2], lc.lineStarts[line - 1]);
+    let prev = src.substring(lc2.lineStarts[line - 2], lc2.lineStarts[line - 1]);
     if (prev.length > 80)
       prev = prev.substring(0, 79) + "\u2026\n";
     lineStr = prev + lineStr;
   }
   if (/[^ ]/.test(lineStr)) {
-    let count = 1;
+    let count2 = 1;
     const end = error.linePos[1];
     if (end?.line === line && end.col > col) {
-      count = Math.max(1, Math.min(end.col - col, 80 - ci));
+      count2 = Math.max(1, Math.min(end.col - col, 80 - ci));
     }
-    const pointer = " ".repeat(ci) + "^".repeat(count);
+    const pointer = " ".repeat(ci) + "^".repeat(count2);
     error.message += `:
 
 ${lineStr}
@@ -5183,12 +5188,12 @@ var Lexer = class {
     if (ch === "-" || ch === ".") {
       if (!this.atEnd && !this.hasChars(4))
         return this.setNext("line-start");
-      const s = this.peek(3);
-      if ((s === "---" || s === "...") && isEmpty(this.charAt(3))) {
+      const s2 = this.peek(3);
+      if ((s2 === "---" || s2 === "...") && isEmpty(this.charAt(3))) {
         yield* this.pushCount(3);
         this.indentValue = 0;
         this.indentNext = 0;
-        return s === "---" ? "doc" : "stream";
+        return s2 === "---" ? "doc" : "stream";
       }
     }
     this.indentValue = yield* this.pushSpaces(false);
@@ -5320,9 +5325,9 @@ var Lexer = class {
     }
   }
   *parseQuotedScalar() {
-    const quote = this.charAt(0);
-    let end = this.buffer.indexOf(quote, this.pos + 1);
-    if (quote === "'") {
+    const quote2 = this.charAt(0);
+    let end = this.buffer.indexOf(quote2, this.pos + 1);
+    if (quote2 === "'") {
       while (end !== -1 && this.buffer[end + 1] === "'")
         end = this.buffer.indexOf("'", end + 2);
     } else {
@@ -5493,11 +5498,11 @@ var Lexer = class {
     return 0;
   }
   *pushToIndex(i, allowEmpty) {
-    const s = this.buffer.slice(this.pos, i);
-    if (s) {
-      yield s;
-      this.pos += s.length;
-      return s.length;
+    const s2 = this.buffer.slice(this.pos, i);
+    if (s2) {
+      yield s2;
+      this.pos += s2.length;
+      return s2.length;
     } else if (allowEmpty)
       yield "";
     return 0;
@@ -5801,8 +5806,8 @@ var Parser = class {
     return st;
   }
   *step() {
-    const top = this.peek(1);
-    if (this.type === "doc-end" && top?.type !== "doc-end") {
+    const top2 = this.peek(1);
+    if (this.type === "doc-end" && top2?.type !== "doc-end") {
       while (this.stack.length > 0)
         yield* this.pop();
       this.stack.push({
@@ -5812,26 +5817,26 @@ var Parser = class {
       });
       return;
     }
-    if (!top)
+    if (!top2)
       return yield* this.stream();
-    switch (top.type) {
+    switch (top2.type) {
       case "document":
-        return yield* this.document(top);
+        return yield* this.document(top2);
       case "alias":
       case "scalar":
       case "single-quoted-scalar":
       case "double-quoted-scalar":
-        return yield* this.scalar(top);
+        return yield* this.scalar(top2);
       case "block-scalar":
-        return yield* this.blockScalar(top);
+        return yield* this.blockScalar(top2);
       case "block-map":
-        return yield* this.blockMap(top);
+        return yield* this.blockMap(top2);
       case "block-seq":
-        return yield* this.blockSequence(top);
+        return yield* this.blockSequence(top2);
       case "flow-collection":
-        return yield* this.flowCollection(top);
+        return yield* this.flowCollection(top2);
       case "doc-end":
-        return yield* this.documentEnd(top);
+        return yield* this.documentEnd(top2);
     }
     yield* this.pop();
   }
@@ -5846,25 +5851,25 @@ var Parser = class {
     } else if (this.stack.length === 0) {
       yield token;
     } else {
-      const top = this.peek(1);
+      const top2 = this.peek(1);
       if (token.type === "block-scalar") {
-        token.indent = "indent" in top ? top.indent : 0;
-      } else if (token.type === "flow-collection" && top.type === "document") {
+        token.indent = "indent" in top2 ? top2.indent : 0;
+      } else if (token.type === "flow-collection" && top2.type === "document") {
         token.indent = 0;
       }
       if (token.type === "flow-collection")
         fixFlowSeqItems(token);
-      switch (top.type) {
+      switch (top2.type) {
         case "document":
-          top.value = token;
+          top2.value = token;
           break;
         case "block-scalar":
-          top.props.push(token);
+          top2.props.push(token);
           break;
         case "block-map": {
-          const it = top.items[top.items.length - 1];
+          const it = top2.items[top2.items.length - 1];
           if (it.value) {
-            top.items.push({ start: [], key: token, sep: [] });
+            top2.items.push({ start: [], key: token, sep: [] });
             this.onKeyLine = true;
             return;
           } else if (it.sep) {
@@ -5877,17 +5882,17 @@ var Parser = class {
           break;
         }
         case "block-seq": {
-          const it = top.items[top.items.length - 1];
+          const it = top2.items[top2.items.length - 1];
           if (it.value)
-            top.items.push({ start: [], value: token });
+            top2.items.push({ start: [], value: token });
           else
             it.value = token;
           break;
         }
         case "flow-collection": {
-          const it = top.items[top.items.length - 1];
+          const it = top2.items[top2.items.length - 1];
           if (!it || it.value)
-            top.items.push({ start: [], key: token, sep: [] });
+            top2.items.push({ start: [], key: token, sep: [] });
           else if (it.sep)
             it.value = token;
           else
@@ -5899,13 +5904,13 @@ var Parser = class {
           yield* this.pop();
           yield* this.pop(token);
       }
-      if ((top.type === "document" || top.type === "block-map" || top.type === "block-seq") && (token.type === "block-map" || token.type === "block-seq")) {
+      if ((top2.type === "document" || top2.type === "block-map" || top2.type === "block-seq") && (token.type === "block-map" || token.type === "block-seq")) {
         const last = token.items[token.items.length - 1];
         if (last && !last.sep && !last.value && last.start.length > 0 && findNonEmptyIndex(last.start) === -1 && (token.indent === 0 || last.start.every((st) => st.type !== "comment" || st.indent < token.indent))) {
-          if (top.type === "document")
-            top.end = last.start;
+          if (top2.type === "document")
+            top2.end = last.start;
           else
-            top.items.push({ start: last.start });
+            top2.items.push({ start: last.start });
           token.items.splice(-1, 1);
         }
       }
@@ -6276,11 +6281,11 @@ var Parser = class {
   *flowCollection(fc) {
     const it = fc.items[fc.items.length - 1];
     if (this.type === "flow-error-end") {
-      let top;
+      let top2;
       do {
         yield* this.pop();
-        top = this.peek(1);
-      } while (top?.type === "flow-collection");
+        top2 = this.peek(1);
+      } while (top2?.type === "flow-collection");
     } else if (fc.end.length === 0) {
       switch (this.type) {
         case "comma":
@@ -6529,13 +6534,13 @@ var RULE_RENAMES = {};
 
 // src/utils/policy/load.ts
 function parsePresetRef(raw) {
-  const s = raw.trim();
-  let m = /^neurarch>([a-z0-9-]+)$/.exec(s);
-  if (m) return { kind: "neurarch", raw: s, name: m[1] };
-  m = /^local>(.+)$/.exec(s);
-  if (m) return { kind: "local", raw: s, path: m[1] };
-  m = /^github>([\w.-]+)\/([\w.-]+)(?:\/\/([^#\s]+))?(?:#(\S+))?$/.exec(s);
-  if (m) return { kind: "github", raw: s, org: m[1], repo: m[2], path: m[3], tag: m[4] };
+  const s2 = raw.trim();
+  let m = /^neurarch>([a-z0-9-]+)$/.exec(s2);
+  if (m) return { kind: "neurarch", raw: s2, name: m[1] };
+  m = /^local>(.+)$/.exec(s2);
+  if (m) return { kind: "local", raw: s2, path: m[1] };
+  m = /^github>([\w.-]+)\/([\w.-]+)(?:\/\/([^#\s]+))?(?:#(\S+))?$/.exec(s2);
+  if (m) return { kind: "github", raw: s2, org: m[1], repo: m[2], path: m[3], tag: m[4] };
   return null;
 }
 var withExt = (p) => /\.(ya?ml|json)$/i.test(p) ? p : `${p}.yml`;
@@ -6553,9 +6558,9 @@ function joinPath(base, rel) {
   }
   return (base.startsWith("/") ? "/" : "") + out.join("/");
 }
-function parsePolicyText(text, label) {
-  const lc = new LineCounter();
-  const ydoc = parseDocument(text, { lineCounter: lc, prettyErrors: false, uniqueKeys: true });
+function parsePolicyText(text2, label) {
+  const lc2 = new LineCounter();
+  const ydoc = parseDocument(text2, { lineCounter: lc2, prettyErrors: false, uniqueKeys: true });
   if (ydoc.errors.length) {
     return { errors: ydoc.errors.map((e) => `${label}: YAML: ${e.message.split("\n")[0]}${e.linePos?.[0] ? ` (line ${e.linePos[0].line})` : ""}`) };
   }
@@ -6564,10 +6569,10 @@ function parsePolicyText(text, label) {
   if (ws && isSeq(ws)) {
     for (const item of ws.items) {
       const r2 = item?.range;
-      lines.push(r2 ? lc.linePos(r2[0]).line : 0);
+      lines.push(r2 ? lc2.linePos(r2[0]).line : 0);
     }
   }
-  const raw = text.trim() === "" ? {} : ydoc.toJS();
+  const raw = text2.trim() === "" ? {} : ydoc.toJS();
   const r = readPolicyDoc(raw, lines);
   return r.doc ? r : { errors: r.errors.map((e) => `${label}: ${e}`) };
 }
@@ -6594,34 +6599,34 @@ async function collect(doc, origin, ref, baseDir, src, ignore, stack, cache, err
     let childDir = baseDir;
     if (pr.kind === "local") childDir = dirOf(joinPath(baseDir, pr.path));
     if (!child) {
-      let text;
+      let text2;
       try {
         if (pr.kind === "neurarch") {
-          text = BUILTIN_PRESETS[pr.name];
-          if (text == null) {
+          text2 = BUILTIN_PRESETS[pr.name];
+          if (text2 == null) {
             errors.push(`${ref}: no built-in preset ${pr.raw} (built in: ${Object.keys(BUILTIN_PRESETS).map((n) => `neurarch>${n}`).join(", ")})`);
             continue;
           }
         } else if (pr.kind === "local") {
-          text = await src.readLocal(joinPath(baseDir, withExt(pr.path)));
+          text2 = await src.readLocal(joinPath(baseDir, withExt(pr.path)));
         } else {
           const paths = pr.path ? [withExt(pr.path)] : ["default.yml", ".neurarch.yml"];
           let lastErr;
           for (const p of paths) {
             try {
-              text = await src.fetchGithub({ org: pr.org, repo: pr.repo, path: p, tag: pr.tag });
+              text2 = await src.fetchGithub({ org: pr.org, repo: pr.repo, path: p, tag: pr.tag });
               break;
             } catch (err) {
               lastErr = err;
             }
           }
-          if (text == null) throw lastErr ?? new Error("not found");
+          if (text2 == null) throw lastErr ?? new Error("not found");
         }
       } catch (err) {
         errors.push(`${ref}: cannot read preset ${pr.raw}: ${err?.message ?? err}`);
         continue;
       }
-      const parsed = parsePolicyText(text, pr.raw);
+      const parsed = parsePolicyText(text2, pr.raw);
       if (!parsed.doc) {
         errors.push(...parsed.errors);
         continue;
@@ -6635,8 +6640,8 @@ async function collect(doc, origin, ref, baseDir, src, ignore, stack, cache, err
   out.push({ doc, origin, ref });
   return out;
 }
-async function loadPolicy(text, file, src) {
-  const root = parsePolicyText(text, file);
+async function loadPolicy(text2, file, src) {
+  const root = parsePolicyText(text2, file);
   if (!root.doc) return { errors: root.errors, findings: [] };
   const errors = [];
   const chain = await collect(root.doc, { kind: "policy", file }, file, dirOf(file), src, new Set(root.doc.ignore_presets), [file], /* @__PURE__ */ new Map(), errors);
@@ -6678,9 +6683,9 @@ function mergeChain(chain, file) {
 var OFFSET = 0xcbf29ce484222325n;
 var PRIME = 0x100000001b3n;
 var MASK = (1n << 64n) - 1n;
-function stableHash(s) {
+function stableHash(s2) {
   let h = OFFSET;
-  const bytes = new TextEncoder().encode(s);
+  const bytes = new TextEncoder().encode(s2);
   for (const b of bytes) {
     h ^= BigInt(b);
     h = h * PRIME & MASK;
@@ -6705,8 +6710,8 @@ function where(w) {
   return `${w.origin.file ?? ".neurarch.yml"}${w.origin.line ? `:${w.origin.line}` : ""}`;
 }
 function scopeText(w) {
-  const s = [w.model && `model ${w.model}`, w.path && `path ${w.path}`, w.cluster && `cluster ${w.cluster}`].filter(Boolean);
-  return s.length ? s.join(", ") : "everywhere";
+  const s2 = [w.model && `model ${w.model}`, w.path && `path ${w.path}`, w.cluster && `cluster ${w.cluster}`].filter(Boolean);
+  return s2.length ? s2.join(", ") : "everywhere";
 }
 function policyFinding(w, rule, severity, title, detail, fix) {
   return {
@@ -6752,7 +6757,7 @@ function resolveWaivers(inputs, deps) {
     }
     let expires;
     let expiresSource = "written";
-    if (isValidDate(w.expires) && w.expires >= created) {
+    if (isValidDate(w.expires) && (w.expires >= created || createdSource !== "written")) {
       expires = w.expires;
     } else {
       expires = addDays(created, DEFAULT_WAIVER_DAYS);
@@ -6833,10 +6838,10 @@ function matchWaiver(waivers, f, ctx) {
 // src/utils/policy/inline.ts
 var LINE = /(?:^|\s)(?:#|\/\/|--)\s*neurarch-ignore\s*:\s*(\S+)(.*)$/i;
 var PAIR2 = /([a-z_]+)\s*=\s*("([^"]*)"|'([^']*)'|(\S+))/gi;
-function parseInlineWaivers(text, file) {
+function parseInlineWaivers(text2, file) {
   const waivers = [];
   const problems = [];
-  text.split(/\r\n|\r|\n/).forEach((src, i) => {
+  text2.split(/\r\n|\r|\n/).forEach((src, i) => {
     const m = LINE.exec(src);
     if (!m) return;
     const line = i + 1;
@@ -6872,10 +6877,10 @@ function findingFingerprint(f) {
   const title = f.title.replace(/\d+(?:[.,]\d+)*/g, "#").replace(/\s+/g, " ").trim();
   return stableHash(["neurarchFinding/v1", f.checker, f.rule, f.model ?? "", f.path ?? "", title].join("\0"));
 }
-function readBaseline(text) {
+function readBaseline(text2) {
   let j;
   try {
-    j = JSON.parse(text);
+    j = JSON.parse(text2);
   } catch (e) {
     return { error: `not JSON: ${e.message}` };
   }
@@ -6940,7 +6945,7 @@ function fromChangeGate(gate, ctx) {
   return [...(gate.blockers ?? []).map((f) => one(f, "block")), ...(gate.warnings ?? []).map((f) => one(f, "warn"))];
 }
 function cardMatches(allowed, card) {
-  const toks = (s) => s.toLowerCase().replace(/:\d+$/, "").split(/[^a-z0-9]+/).filter(Boolean);
+  const toks = (s2) => s2.toLowerCase().replace(/:\d+$/, "").split(/[^a-z0-9]+/).filter(Boolean);
   const a = toks(allowed);
   const c = toks(card);
   if (!a.length || a.length > c.length) return false;
@@ -7103,8 +7108,8 @@ function parseChangedLines(input) {
       const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
       if (h && file) {
         const start = Number(h[1]);
-        const count = h[2] == null ? 1 : Number(h[2]);
-        if (count > 0) add(file, start, start + count - 1);
+        const count2 = h[2] == null ? 1 : Number(h[2]);
+        if (count2 > 0) add(file, start, start + count2 - 1);
       }
     }
     return out;
@@ -7119,14 +7124,14 @@ function parseChangedLines(input) {
   }
   return out;
 }
-function anchorLine(rule, model, text, changed) {
-  if (!text) return { line: 1, why: "top" };
-  const lines = text.split(/\r\n|\r|\n/);
+function anchorLine(rule, model, text2, changed) {
+  if (!text2) return { line: 1, why: "top" };
+  const lines = text2.split(/\r\n|\r|\n/);
   const keys = keysFor(rule).map((k) => k.toLowerCase());
   const waiverLine = (l) => /neurarch-ignore/i.test(l);
   const namesKey = (l) => {
-    const s = l.toLowerCase();
-    return !waiverLine(l) && keys.some((k) => s.includes(k));
+    const s2 = l.toLowerCase();
+    return !waiverLine(l) && keys.some((k) => s2.includes(k));
   };
   const namesModel = (l) => !!model && !waiverLine(l) && l.includes(model);
   const idx = (pred) => {
@@ -7161,7 +7166,7 @@ function computeFirstMod() {
   return firstMod;
 }
 var FIRST_MOD = computeFirstMod();
-function hashLines(text, callback) {
+function hashLines(text2, callback) {
   const window = Array(BLOCK_SIZE).fill(0);
   const lineNumbers = Array(BLOCK_SIZE).fill(-1);
   let hashRaw = 0n;
@@ -7203,23 +7208,23 @@ function hashLines(text, callback) {
     if (current === lf) lineStart = true;
     updateHash(current);
   };
-  for (let i = 0; i < text.length; ++i) processCharacter(text.charCodeAt(i));
+  for (let i = 0; i < text2.length; ++i) processCharacter(text2.charCodeAt(i));
   processCharacter(EOF);
   for (let i = 0; i < BLOCK_SIZE; i++) {
     if (lineNumbers[index] !== -1) outputHash();
     updateHash(0);
   }
 }
-function lineHash(text, line) {
+function lineHash(text2, line) {
   let out;
-  hashLines(text, (n, h) => {
+  hashLines(text2, (n, h) => {
     if (n === line) out = h;
   });
   return out;
 }
-function allLineHashes(text) {
+function allLineHashes(text2) {
   const m = /* @__PURE__ */ new Map();
-  hashLines(text, (n, h) => m.set(n, h));
+  hashLines(text2, (n, h) => m.set(n, h));
   return m;
 }
 
@@ -7231,18 +7236,87 @@ var PIN_RULE_META = {
   "pin/hf-floating-revision": { code: "NX-PIN-002", severity: "warn", bandit: "B615", summary: "A Hugging Face download names a branch or tag (main, v1.0, refs/pr/1), which can be moved, instead of a commit." },
   "pin/hf-unpinned-dynamic": { code: "NX-PIN-003", severity: "info", bandit: "B615", summary: "A Hugging Face download takes its repo id from a variable and has no revision; if the value is a Hub id, it is not pinned." }
 };
+var KEEP_PINNED = false;
 var HEX7 = /^[0-9a-fA-F]{7,}$/;
 var HUB_ID = /^[A-Za-z0-9][\w.-]*(?:\/[\w.-]+)?$/;
 var LOCAL = /^(?:\.{1,2}\/|\/|~)/;
 var isPinnedRevision = (rev) => HEX7.test(rev);
-var looksLocal = (s) => LOCAL.test(s) || (s.match(/\//g)?.length ?? 0) >= 2 || /\\/.test(s);
+var looksLocal = (s2) => LOCAL.test(s2) || (s2.match(/\//g)?.length ?? 0) >= 2 || /\\/.test(s2);
 function pinFileKind(path) {
   const base = path.split("/").pop() ?? path;
   if (/\.py$/i.test(base)) return "python";
   if (/\.ipynb$/i.test(base)) return "notebook";
   if (/\.ya?ml$/i.test(base)) return "yaml";
   if (/\.(sh|bash|zsh|slurm|sbatch)$/i.test(base) || /^Dockerfile/i.test(base) || /\.dockerfile$/i.test(base)) return "shell";
+  if (/^Modelfile(?:[.-][\w.-]+)?$/.test(base) || /\.modelfile$/i.test(base)) return "modelfile";
   return null;
+}
+var NOT_A_CONFIG_JSON = /^(config|generation_config|preprocessor_config|processor_config|tokenizer|tokenizer_config|special_tokens_map|added_tokens|vocab|package|package-lock|composer|tsconfig[\w.-]*|jsconfig|\.?eslintrc|renovate|lerna|turbo|vercel|manifest|[\w.-]+\.schema)\.json$/i;
+function refFileKind(path) {
+  const base = path.split("/").pop() ?? path;
+  if (base === "adapter_config.json") return "adapter";
+  if (/\.json$/i.test(base)) return NOT_A_CONFIG_JSON.test(base) ? null : "json-config";
+  return pinFileKind(path);
+}
+var CONFIG_MODEL_KEYS = /* @__PURE__ */ new Set(["model_path", "model_name_or_path", "base_model", "pretrained_model_name_or_path", "model_id", "reward_model", "reward_model_path", "teacher_model", "ref_model", "policy_model"]);
+var CONFIG_REVISION_KEYS = ["revision", "model_revision"];
+function scanConfigJson(text2, path) {
+  if (text2.length > 2e6) return [];
+  let c;
+  try {
+    c = JSON.parse(text2);
+  } catch {
+    return [];
+  }
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const visit3 = (node, depth) => {
+    if (depth > 8 || !node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const x of node) visit3(x, depth + 1);
+      return;
+    }
+    const o = node;
+    for (const [k, v] of Object.entries(o)) {
+      if (CONFIG_MODEL_KEYS.has(k) && typeof v === "string" && v.includes("/") && !looksLocal(v) && HUB_ID.test(v) && !seen.has(`${k}|${v}`)) {
+        seen.add(`${k}|${v}`);
+        const revKey = CONFIG_REVISION_KEYS.find((r) => typeof o[r] === "string" && o[r]);
+        const rev = revKey ? o[revKey] : void 0;
+        const at2 = text2.search(new RegExp(`"${k}"\\s*:\\s*"${v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}"`));
+        const line = at2 < 0 ? 1 : text2.slice(0, at2).split("\n").length;
+        const pinned = !!rev && /^[0-9a-f]{40}$/.test(rev);
+        out.push({ rule: rev ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line, api: `${k}:`, repo: v, repoType: "model", revision: rev, syntax: "json", via: "config", ...pinned ? { pinned: true } : {} });
+      } else visit3(v, depth + 1);
+    }
+  };
+  visit3(c, 0);
+  return out;
+}
+function engineIn(text2) {
+  const v = /vllm\/vllm-openai:v?(\d+\.\d+(?:\.\d+)?)/.exec(text2) ?? /\bvllm(?:\[[\w,]+\])?==(\d+\.\d+(?:\.\d+)?)/.exec(text2) ?? /(?<!lmcache\/)vllm-openai:v?(\d+\.\d+(?:\.\d+)?)/.exec(text2) ?? /repository:\s*["']?(?:docker\.io\/)?vllm\/vllm-openai["']?\s*\n\s*tag:\s*["']?v?(\d+\.\d+(?:\.\d+)?)/.exec(text2);
+  if (v) return { name: "vllm", version: v[1] };
+  const sg = /lmsysorg\/sglang:v?(\d+\.\d+(?:\.\d+)?)/.exec(text2) ?? /\bsglang(?:\[[\w,]+\])?==(\d+\.\d+(?:\.\d+)?)/.exec(text2);
+  if (sg) return { name: "sglang", version: sg[1] };
+  if (/\bvllm serve\b|vllm\.entrypoints|vllm\/vllm-openai/.test(text2)) return { name: "vllm" };
+  if (/sglang\.launch_server|lmsysorg\/sglang/.test(text2)) return { name: "sglang" };
+  return void 0;
+}
+function scanAdapterConfig(text2, path) {
+  let c;
+  try {
+    c = JSON.parse(text2);
+  } catch {
+    return [];
+  }
+  if (!c || typeof c !== "object") return [];
+  const o = c;
+  const base = o.base_model_name_or_path;
+  if (typeof base !== "string" || !base.includes("/") || looksLocal(base) || !HUB_ID.test(base)) return [];
+  const rev = typeof o.revision === "string" && o.revision ? o.revision : void 0;
+  const at2 = text2.search(/"base_model_name_or_path"\s*:/);
+  const line = at2 < 0 ? 1 : text2.slice(0, at2).split("\n").length;
+  const pinned = !!rev && /^[0-9a-f]{40}$/.test(rev);
+  return [{ rule: rev ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line, api: "adapter_config.json", repo: base, repoType: "model", revision: rev, syntax: "json", ...pinned ? { pinned } : {}, edge: "adapter-base" }];
 }
 function pyTokens(src) {
   const out = [];
@@ -7288,15 +7362,15 @@ function pyTokens(src) {
       continue;
     }
     if (/[A-Za-z_]/.test(ch)) {
-      const s = i;
+      const s2 = i;
       while (i < n && /\w/.test(src[i])) i++;
-      out.push({ t: "name", v: src.slice(s, i), at: s });
+      out.push({ t: "name", v: src.slice(s2, i), at: s2 });
       continue;
     }
     if (/[0-9]/.test(ch)) {
-      const s = i;
+      const s2 = i;
       while (i < n && /[\w.]/.test(src[i])) i++;
-      out.push({ t: "num", v: src.slice(s, i), at: s });
+      out.push({ t: "num", v: src.slice(s2, i), at: s2 });
       continue;
     }
     const two = src.slice(i, i + 2);
@@ -7314,18 +7388,18 @@ var nameOf = (t) => t?.t === "name" ? t.v : void 0;
 function pyImports(toks) {
   const m = /* @__PURE__ */ new Map();
   const dotted = (k) => {
-    let s = "";
+    let s2 = "";
     while (toks[k]?.t === "op" && toks[k].v === ".") {
-      s += ".";
+      s2 += ".";
       k++;
     }
-    if (toks[k]?.t !== "name") return [s, k];
-    s += toks[k++].v;
+    if (toks[k]?.t !== "name") return [s2, k];
+    s2 += toks[k++].v;
     while (toks[k]?.t === "op" && toks[k].v === "." && toks[k + 1]?.t === "name") {
-      s += `.${toks[k + 1].v}`;
+      s2 += `.${toks[k + 1].v}`;
       k += 2;
     }
-    return [s, k];
+    return [s2, k];
   };
   const fromImport = /* @__PURE__ */ new Set();
   for (let k = 0; k < toks.length; k++) {
@@ -7375,7 +7449,7 @@ function pyImports(toks) {
   }
   return m;
 }
-var HF_MODULES = ["transformers", "datasets", "huggingface_hub", "diffusers", "peft"];
+var HF_MODULES = ["transformers", "datasets", "huggingface_hub", "diffusers", "peft", "sentence_transformers"];
 var isHfOrigin = (origin) => !!origin && HF_MODULES.includes(origin.split(".")[0]);
 function pyArgs(toks, open) {
   const args = [];
@@ -7419,7 +7493,13 @@ var CALLS = {
   load_dataset: { repoKw: ["path"], repoPos: 0, repoType: "dataset" },
   hf_hub_download: { repoKw: ["repo_id"], repoPos: 0, repoType: "model" },
   snapshot_download: { repoKw: ["repo_id"], repoPos: 0, repoType: "model" },
-  pipeline: { repoKw: ["model"], repoPos: 1, repoType: "model" }
+  pipeline: { repoKw: ["model"], repoPos: 1, repoType: "model" },
+  // sentence-transformers downloads from the Hub too, and is how most embedding
+  // models with remote code are loaded (167 of 353 public files sampled on
+  // 2026-11-17 that name one of the cross-repository models).
+  SentenceTransformer: { repoKw: ["model_name_or_path"], repoPos: 0, repoType: "model" },
+  CrossEncoder: { repoKw: ["model_name_or_path", "model_name"], repoPos: 0, repoType: "model" },
+  SparseEncoder: { repoKw: ["model_name_or_path"], repoPos: 0, repoType: "model" }
 };
 var lineAt = (starts, off) => {
   let lo = 0;
@@ -7432,24 +7512,267 @@ var lineAt = (starts, off) => {
   return lo + 1;
 };
 var lineStarts = (src) => {
-  const s = [0];
-  for (let i = 0; i < src.length; i++) if (src[i] === "\n") s.push(i + 1);
-  return s;
+  const s2 = [0];
+  for (let i = 0; i < src.length; i++) if (src[i] === "\n") s2.push(i + 1);
+  return s2;
 };
 var NOSEC = /#\s*nosec\b(?!\s*:?\s*[A-Z]\d)|#\s*nosec\b[^\n]*\bB615\b/;
+function pyStringConstants(toks) {
+  const seen = /* @__PURE__ */ new Map();
+  let depth = 0;
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if (t.t === "op" && "([{".includes(t.v)) depth++;
+    else if (t.t === "op" && ")]}".includes(t.v)) depth = Math.max(0, depth - 1);
+    if (depth || t.t !== "name" || toks[k + 1]?.t !== "op" || toks[k + 1].v !== "=") continue;
+    if (k > 0 && toks[k - 1].t === "op" && toks[k - 1].v === ".") continue;
+    const v = toks[k + 2];
+    const after = toks[k + 3];
+    const single = v?.t === "str" && v.v != null && !(after?.t === "str") && !(after?.t === "op" && [".", "+", "[", "(", "%"].includes(after.v));
+    const value = single ? v.v : null;
+    if (!seen.has(t.v)) seen.set(t.v, value);
+    else if (seen.get(t.v) !== value) seen.set(t.v, null);
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const [k, v] of seen) if (v != null) out.set(k, v);
+  return out;
+}
+function envFallback(toks, k) {
+  let j = k;
+  if (nameOf(toks[j]) === "os" && toks[j + 1]?.t === "op" && toks[j + 1].v === ".") j += 2;
+  if (nameOf(toks[j]) === "environ" && toks[j + 1]?.t === "op" && toks[j + 1].v === "." && nameOf(toks[j + 2]) === "get") j += 2;
+  else if (nameOf(toks[j]) !== "getenv") return void 0;
+  if (toks[j + 1]?.t !== "op" || toks[j + 1].v !== "(") return void 0;
+  const { args, close } = pyArgs(toks, j + 1);
+  const fb = args.length === 2 && !args[1].kw ? literal(args[1]) : literal(args.find((a) => a.kw === "default"));
+  return fb === void 0 ? void 0 : { value: fb, close };
+}
+function pyIdSources(toks, starts, consts) {
+  const lineOfTok = (k) => lineAt(starts, toks[k].at);
+  const colOfTok = (k) => toks[k].at - starts[lineOfTok(k) - 1];
+  const scopes = [];
+  for (let k = 0; k + 2 < toks.length; k++) {
+    if (nameOf(toks[k]) !== "def" || toks[k + 1].t !== "name" || toks[k + 2].t !== "op" || toks[k + 2].v !== "(") continue;
+    const { args, close } = pyArgs(toks, k + 2);
+    const params = /* @__PURE__ */ new Map();
+    for (const a of args) {
+      if (a.star) continue;
+      const name = a.kw ?? nameOf(a.toks[0]);
+      if (!name) continue;
+      let value = a.kw ? a : void 0;
+      if (!a.kw) {
+        let depth3 = 0;
+        let eq = -1;
+        a.toks.forEach((t, i) => {
+          if (t.t !== "op") return;
+          if ("([{".includes(t.v)) depth3++;
+          else if (")]}".includes(t.v)) depth3--;
+          else if (t.v === "=" && depth3 === 0) eq = i;
+        });
+        if (eq > 0) value = { toks: a.toks.slice(eq + 1) };
+      }
+      params.set(name, literal(value) ?? null);
+    }
+    const col = colOfTok(k);
+    let to = toks.length;
+    let depth2 = 0;
+    for (let j = close + 1; j < toks.length; j++) {
+      const t = toks[j];
+      if (t.t === "op" && "([{".includes(t.v)) depth2++;
+      else if (t.t === "op" && ")]}".includes(t.v)) depth2 = Math.max(0, depth2 - 1);
+      else if (depth2 === 0 && lineOfTok(j) !== lineOfTok(j - 1) && lineOfTok(j) > lineOfTok(close) && colOfTok(j) <= col) {
+        to = j;
+        break;
+      }
+    }
+    scopes.push({ from: close, to, params });
+  }
+  const paramDefault = (name, at2) => {
+    let best;
+    for (const s2 of scopes) if (at2 > s2.from && at2 < s2.to && s2.params.has(name) && (!best || s2.from > best.from)) best = s2;
+    return best?.params.get(name) ?? void 0;
+  };
+  const argDefaults = /* @__PURE__ */ new Map();
+  const setArg = (dest, v) => argDefaults.set(dest, argDefaults.has(dest) && argDefaults.get(dest) !== v ? null : v);
+  for (let k = 1; k + 1 < toks.length; k++) {
+    const n = nameOf(toks[k]);
+    if (n !== "add_argument" && n !== "set_defaults" || toks[k - 1].t !== "op" || toks[k - 1].v !== "." || toks[k + 1].t !== "op" || toks[k + 1].v !== "(") continue;
+    const { args } = pyArgs(toks, k + 1);
+    if (n === "set_defaults") {
+      for (const a of args) {
+        const v = a.kw ? literal(a) : void 0;
+        if (a.kw && v !== void 0) setArg(a.kw, v);
+      }
+      continue;
+    }
+    const dflt = literal(args.find((a) => a.kw === "default"));
+    if (dflt === void 0) continue;
+    const flags = args.filter((a) => !a.kw && !a.star).map((a) => literal(a)).filter((x) => x !== void 0);
+    const dest = literal(args.find((a) => a.kw === "dest")) ?? (flags.find((f) => f.startsWith("--")) ?? flags.find((f) => !f.startsWith("-")))?.replace(/^--/, "").replace(/-/g, "_");
+    if (dest) setArg(dest, dflt);
+  }
+  const envConsts = /* @__PURE__ */ new Map();
+  const attrs = /* @__PURE__ */ new Map();
+  let depth = 0;
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if (t.t === "op" && "([{".includes(t.v)) depth++;
+    else if (t.t === "op" && ")]}".includes(t.v)) depth = Math.max(0, depth - 1);
+    if (depth || t.t !== "name") continue;
+    const eqAt = toks[k + 1]?.t === "op" && toks[k + 1].v === "=" ? k + 1 : -1;
+    if (eqAt < 0) continue;
+    const isAttr = k >= 2 && toks[k - 1].t === "op" && toks[k - 1].v === "." && (nameOf(toks[k - 2]) === "self" || nameOf(toks[k - 2]) === "cls") && !(toks[k - 3]?.t === "op" && toks[k - 3].v === ".");
+    if (k > 0 && toks[k - 1].t === "op" && toks[k - 1].v === "." && !isAttr) continue;
+    const v = toks[eqAt + 1];
+    if (!v) continue;
+    const env = envFallback(toks, eqAt + 1);
+    const endsAt = env ? env.close : eqAt + 1;
+    const after = toks[endsAt + 1];
+    const alone = !after || lineOfTok(endsAt + 1) !== lineOfTok(endsAt);
+    let r = null;
+    if (alone && env) r = { value: env.value, via: "default" };
+    else if (alone && v.t === "str" && v.v != null) r = { value: v.v, via: "variable" };
+    else if (alone && v.t === "name" && isAttr) {
+      const d = paramDefault(v.v, k);
+      const c = d === void 0 ? consts.get(v.v) : void 0;
+      r = d !== void 0 ? { value: d, via: "default" } : c !== void 0 ? { value: c, via: "variable" } : null;
+    }
+    if (isAttr) attrs.set(t.v, attrs.has(t.v) && attrs.get(t.v)?.value !== r?.value ? null : r);
+    else if (env) envConsts.set(t.v, envConsts.has(t.v) && envConsts.get(t.v) !== (alone ? env.value : null) ? null : alone ? env.value : null);
+  }
+  return (a, at2) => {
+    if (!a || !a.toks.length) return void 0;
+    const ts = a.toks;
+    const isOp = (t, v) => t?.t === "op" && t.v === v;
+    if (ts.length === 1 && ts[0].t === "name") {
+      const d = paramDefault(ts[0].v, at2);
+      if (d !== void 0) return { value: d, via: "default" };
+      const e = envConsts.get(ts[0].v);
+      if (e != null && !consts.has(ts[0].v)) return { value: e, via: "default" };
+      const c = consts.get(ts[0].v);
+      return c === void 0 ? void 0 : { value: c, via: "variable" };
+    }
+    if (ts.length === 3 && ts[0].t === "name" && isOp(ts[1], ".") && ts[2].t === "name") {
+      if (ts[0].v === "self" || ts[0].v === "cls") {
+        const r = attrs.get(ts[2].v);
+        if (r) return r;
+        const c = attrs.has(ts[2].v) ? void 0 : consts.get(ts[2].v);
+        return c === void 0 ? void 0 : { value: c, via: "variable" };
+      }
+      const d = argDefaults.get(ts[2].v);
+      return d == null ? void 0 : { value: d, via: "default" };
+    }
+    const last = ts[ts.length - 1];
+    if (last.t === "str" && last.v != null && (ts.length === 3 && ts[0].t === "name" && nameOf(ts[1]) === "or" || ts.length === 5 && ts[0].t === "name" && nameOf(ts[1]) === "if" && nameOf(ts[3]) === "else")) return { value: last.v, via: "default" };
+    const env = envFallback(ts, 0);
+    if (env && env.close === ts.length - 1) return { value: env.value, via: "default" };
+    return void 0;
+  };
+}
+var WRAPPER_CALLS = {
+  HuggingFaceEmbedding: { repoKw: ["model_name"], repoPos: 0 },
+  // llama_index
+  HuggingFaceEmbeddings: { repoKw: ["model_name"], repoPos: -1 },
+  // langchain: keyword only
+  HuggingFaceBgeEmbeddings: { repoKw: ["model_name"], repoPos: -1 }
+};
+var WRAPPER_MODULES = ["llama_index", "langchain", "langchain_huggingface", "langchain_community"];
+var isWrapperOrigin = (origin) => !!origin && WRAPPER_MODULES.includes(origin.split(".")[0]);
+var VLLM_CALLS = {
+  LLM: { repoKw: ["model"], repoPos: 0 },
+  EngineArgs: { repoKw: ["model"], repoPos: -1 },
+  AsyncEngineArgs: { repoKw: ["model"], repoPos: -1 }
+};
+var isVllmOrigin = (origin) => !!origin && origin.split(".")[0] === "vllm";
+var RECORD_NAME_KWS = ["name", "model", "model_name", "model_id", "repo_id", "hf_model_id", "model_name_or_path"];
 function scanPython(src, path, lineOf = (l) => l) {
   const toks = pyTokens(src);
   const imports = pyImports(toks);
-  const hfImported = [...imports.values()].some(isHfOrigin);
-  if (!hfImported) return [];
+  const hfImported = [...imports.values()].some(isHfOrigin) || KEEP_PINNED && [...imports.values()].some((o) => isWrapperOrigin(o) || isVllmOrigin(o));
+  if (!hfImported && !KEEP_PINNED) return [];
   const starts = lineStarts(src);
   const lines = src.split("\n");
   const hits = [];
+  const consts = KEEP_PINNED ? pyStringConstants(toks) : /* @__PURE__ */ new Map();
+  const named = (a) => a && a.toks.length === 1 && a.toks[0].t === "name" ? consts.get(a.toks[0].v) : void 0;
+  const idSource = KEEP_PINNED ? pyIdSources(toks, starts, consts) : void 0;
+  const callSpan = (k, close) => [lineAt(starts, toks[k].at), lineAt(starts, toks[close]?.at ?? toks[k].at)];
+  if (KEEP_PINNED) {
+    for (let k = 0; k < toks.length; k++) {
+      const t = toks[k];
+      if (t.t !== "name" || CALLS[t.v] || toks[k + 1]?.t !== "op" || toks[k + 1].v !== "(") continue;
+      if (k > 0 && toks[k - 1].t === "name" && toks[k - 1].v === "def") continue;
+      const { args, close } = pyArgs(toks, k + 1);
+      const kw = (name) => args.find((a) => a.kw === name);
+      const revArg = kw("revision");
+      const rev = literal(revArg) ?? named(revArg);
+      if (!rev || !isPinnedRevision(rev)) continue;
+      const nameArg = RECORD_NAME_KWS.map(kw).find(Boolean);
+      const repo = literal(nameArg) ?? named(nameArg);
+      if (!repo || !repo.includes("/") || looksLocal(repo) || !HUB_ID.test(repo)) continue;
+      const [first, last] = callSpan(k, close);
+      if (lines.slice(first - 1, last).some((l) => NOSEC.test(l))) continue;
+      hits.push({ rule: "pin/hf-floating-revision", path, line: lineOf(first), api: t.v, repo, repoType: "model", revision: rev, syntax: "python", pinned: true, via: "record", ...lines.slice(first - 1, last).some((l) => /code_revision/.test(l)) ? { codeRevision: true } : {} });
+    }
+  }
+  if (KEEP_PINNED) {
+    for (let k = 0; k < toks.length; k++) {
+      if (toks[k].t !== "op" || toks[k].v !== "{") continue;
+      let depth = 1;
+      let owner;
+      let nest = 0;
+      for (let b = k - 1; b >= 0 && b >= k - 20; b--) {
+        const x = toks[b];
+        if (x.t === "op" && (x.v === "]" || x.v === ")")) {
+          nest++;
+          continue;
+        }
+        if (x.t === "op" && (x.v === "[" || x.v === "(")) {
+          if (nest > 0) {
+            nest--;
+            continue;
+          }
+          break;
+        }
+        if (nest > 0) continue;
+        if (x.t === "op" && (x.v === "," || x.v === "{")) break;
+        if (x.t === "name" && toks[b + 1]?.t === "op" && (toks[b + 1].v === "=" || toks[b + 1].v === ":") && (b === 0 || lineAt(starts, toks[b - 1].at) !== lineAt(starts, x.at))) {
+          owner = x.v;
+          break;
+        }
+      }
+      for (let j = k + 1; j < toks.length && depth > 0; j++) {
+        const x = toks[j];
+        if (x.t === "op" && (x.v === "{" || x.v === "[" || x.v === "(")) {
+          depth++;
+          continue;
+        }
+        if (x.t === "op" && (x.v === "}" || x.v === "]" || x.v === ")")) {
+          depth--;
+          continue;
+        }
+        if (depth !== 1 || x.t !== "str" || x.v == null) continue;
+        const colon = toks[j + 1];
+        const val = toks[j + 2];
+        const after = toks[j + 3];
+        if (colon?.t !== "op" || colon.v !== ":" || val?.t !== "str" || val.v == null) continue;
+        if (after && !(after.t === "op" && (after.v === "," || after.v === "}"))) continue;
+        if (!/^[0-9a-f]{40}$/.test(val.v) || !x.v.includes("/") || looksLocal(x.v) || !HUB_ID.test(x.v)) continue;
+        const ln = lineAt(starts, x.at);
+        if (NOSEC.test(lines[ln - 1] ?? "")) continue;
+        hits.push({ rule: "pin/hf-floating-revision", path, line: lineOf(ln), api: owner ?? "pin table", repo: x.v, repoType: "model", revision: val.v, syntax: "python", pinned: true, via: "record" });
+      }
+    }
+  }
+  if (!hfImported) return hits;
   for (let k = 0; k < toks.length; k++) {
     const t = toks[k];
-    if (t.t !== "name" || !CALLS[t.v] || toks[k + 1]?.t !== "op" || toks[k + 1].v !== "(") continue;
+    if (t.t !== "name") continue;
+    const wrapper = KEEP_PINNED && !CALLS[t.v] ? WRAPPER_CALLS[t.v] : void 0;
+    const engineCall = KEEP_PINNED && !CALLS[t.v] && !wrapper ? VLLM_CALLS[t.v] : void 0;
+    if (!CALLS[t.v] && !wrapper && !engineCall || toks[k + 1]?.t !== "op" || toks[k + 1].v !== "(") continue;
     if (k > 0 && toks[k - 1].t === "name" && toks[k - 1].v === "def") continue;
-    const spec = CALLS[t.v];
+    const spec = wrapper ? { ...wrapper, repoType: "model" } : engineCall ? { ...engineCall, repoType: "model" } : CALLS[t.v];
     const chain = [t.v];
     let r = k - 1;
     while (r >= 1 && toks[r].t === "op" && toks[r].v === "." && nameOf(toks[r - 1]) !== void 0) {
@@ -7459,7 +7782,8 @@ function scanPython(src, path, lineOf = (l) => l) {
     if (r >= 0 && toks[r].t === "op" && toks[r].v === ".") continue;
     const root = chain[0];
     const origin = imports.get(root);
-    const resolvesHf = isHfOrigin(origin);
+    const resolvesHf = wrapper ? isWrapperOrigin(origin) : engineCall ? isVllmOrigin(origin) : isHfOrigin(origin);
+    if (engineCall && !resolvesHf) continue;
     if (chain.length === 1 && !resolvesHf) continue;
     if (t.v === "pipeline" && !(origin ?? "").startsWith("transformers")) continue;
     const { args, close } = pyArgs(toks, k + 1);
@@ -7469,31 +7793,56 @@ function scanPython(src, path, lineOf = (l) => l) {
     const kw = (name) => args.find((a) => a.kw === name);
     if (args.some((a) => a.star === "**")) continue;
     if (isTrue(kw("local_files_only"))) continue;
-    const revArg = kw("revision") ?? kw("commit_id");
+    let revArg = kw("revision") ?? kw("commit_id");
+    if (wrapper && !revArg) {
+      const mk = kw("model_kwargs");
+      const at2 = mk ? mk.toks.findIndex((x, i) => x.t === "str" && x.v === "revision" && mk.toks[i + 1]?.t === "op" && mk.toks[i + 1].v === ":") : -1;
+      if (mk && at2 >= 0) revArg = { toks: [mk.toks[at2 + 2]].filter(Boolean) };
+      else if (mk && !(mk.toks[0]?.t === "op" && mk.toks[0].v === "{") && /['"]revision['"]/.test(src)) continue;
+    }
     let revision;
+    let via;
     if (revArg) {
-      const v = literal(revArg);
+      let v = literal(revArg);
+      if (v === void 0 && (v = named(revArg)) !== void 0) via = "variable";
       if (v === void 0) continue;
-      if (isPinnedRevision(v)) continue;
+      if (isPinnedRevision(v) && !KEEP_PINNED) continue;
       revision = v;
     }
+    const pinned = revision !== void 0 && isPinnedRevision(revision);
     const positional = args.filter((a) => !a.kw && !a.star);
     const peft = t.v === "from_pretrained" && /^PeftModel/.test(chain[chain.length - 2] ?? "");
     const repoArg = (peft ? kw("model_id") : spec.repoKw.map(kw).find(Boolean)) ?? positional[peft ? 1 : spec.repoPos];
     if (!repoArg) continue;
-    const repo = literal(repoArg);
+    let repo = literal(repoArg);
+    if (repo === void 0) {
+      const r2 = idSource ? idSource(repoArg, k) : void 0;
+      if (r2) {
+        repo = r2.value;
+        via = r2.via;
+      }
+    }
     const api = chain.join(".");
+    let trust;
+    if (KEEP_PINNED && t.v !== "hf_hub_download" && t.v !== "snapshot_download") {
+      const tk = kw("trust_remote_code");
+      const mk = wrapper ? kw("model_kwargs") : void 0;
+      if (tk) trust = !(tk.toks.length === 1 && tk.toks[0].t === "name" && tk.toks[0].v === "False");
+      else if (mk) trust = mk.toks[0]?.t === "op" && mk.toks[0].v === "{" ? mk.toks.some((x) => x.t === "str" && x.v === "trust_remote_code") : void 0;
+      else trust = false;
+    }
     const repoType = spec.repoType === "dataset" || kw("repo_type") && literal(kw("repo_type")) === "dataset" ? "dataset" : "model";
     const line = lineOf(firstLine);
     if (repo === void 0) {
       if (!resolvesHf) continue;
       if (localExpr(repoArg)) continue;
+      if (pinned) continue;
       hits.push({ rule: revision ? "pin/hf-floating-revision" : "pin/hf-unpinned-dynamic", path, line, api, repoType, revision, syntax: "python" });
       continue;
     }
     if (looksLocal(repo) || !HUB_ID.test(repo)) continue;
     if (t.v === "load_dataset" && BUILDERS.has(repo)) continue;
-    hits.push({ rule: revision ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line, api, repo, repoType, revision, syntax: "python" });
+    hits.push({ rule: revision ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line, api, repo, repoType, revision, syntax: "python", ...pinned ? { pinned } : {}, ...via ? { via } : {}, ...wrapper ? { wrapper: true } : {}, ...KEEP_PINNED && peft ? { adapter: true } : {}, ...trust !== void 0 ? { trustRemoteCode: trust } : {}, ...KEEP_PINNED && (kw("code_revision") || lines.slice(firstLine - 1, lastLine).some((l) => /code_revision/.test(l))) ? { codeRevision: true } : {} });
   }
   return hits;
 }
@@ -7507,8 +7856,173 @@ function localExpr(a) {
   return simple && /(^|_)(dir|directory|folder|output_path|save_path|local_path|checkpoint_path|ckpt_path|checkpoint_dir)s?$/i.test(last);
 }
 var BUILDERS = /* @__PURE__ */ new Set(["json", "csv", "parquet", "text", "arrow", "imagefolder", "audiofolder", "videofolder", "webdataset", "pandas", "sql", "xml", "generator"]);
-function shellCommands(s) {
-  const exec = /^\s*(?:CMD|ENTRYPOINT|RUN)\s*(\[.*\])\s*$/.exec(s);
+function pyScalars(toks, starts) {
+  const seen = /* @__PURE__ */ new Map();
+  let depth = 0;
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if (t.t === "op" && "([{".includes(t.v)) depth++;
+    else if (t.t === "op" && ")]}".includes(t.v)) depth = Math.max(0, depth - 1);
+    if (depth || t.t !== "name" || toks[k + 1]?.t !== "op" || toks[k + 1].v !== "=") continue;
+    if (k > 0 && toks[k - 1].t === "op" && toks[k - 1].v === ".") continue;
+    let j = k + 2;
+    const neg = toks[j]?.t === "op" && toks[j].v === "-";
+    if (neg) j++;
+    const v = toks[j];
+    const after = toks[j + 1];
+    const alone = !!v && (!after || lineAt(starts, after.at) !== lineAt(starts, v.at));
+    let value;
+    if (alone && v.t === "str" && v.v != null && !neg) value = v.v;
+    else if (alone && v.t === "num") {
+      const n = Number(v.v.replace(/_/g, ""));
+      value = Number.isFinite(n) ? neg ? -n : n : void 0;
+    } else if (alone && v.t === "name" && !neg && ["True", "False", "None"].includes(v.v)) value = v.v === "True" ? true : v.v === "False" ? false : null;
+    if (!seen.has(t.v)) seen.set(t.v, value);
+    else if (JSON.stringify(seen.get(t.v)) !== JSON.stringify(value)) seen.set(t.v, void 0);
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const [k, v] of seen) if (v !== void 0) out.set(k, v);
+  return out;
+}
+function pyValue(toks, scalars) {
+  let i = 0;
+  const op = (v2) => toks[i]?.t === "op" && toks[i].v === v2;
+  const parse2 = () => {
+    const t = toks[i];
+    if (!t) return void 0;
+    if (t.t === "str") {
+      let s2 = "";
+      while (toks[i]?.t === "str") {
+        const x = toks[i];
+        if (x.v == null) return void 0;
+        s2 += x.v;
+        i++;
+      }
+      return s2;
+    }
+    if (t.t === "num") {
+      i++;
+      const n = Number(t.v.replace(/_/g, ""));
+      return Number.isFinite(n) ? n : void 0;
+    }
+    if (op("-") && toks[i + 1]?.t === "num") {
+      i += 2;
+      const n = Number(toks[i - 1].v.replace(/_/g, ""));
+      return Number.isFinite(n) ? -n : void 0;
+    }
+    if (t.t === "name") {
+      i++;
+      if (t.v === "True") return true;
+      if (t.v === "False") return false;
+      if (t.v === "None") return null;
+      return scalars.has(t.v) ? scalars.get(t.v) : void 0;
+    }
+    if (op("[") || op("(")) {
+      const close = op("[") ? "]" : ")";
+      i++;
+      const out = [];
+      while (!op(close)) {
+        const v2 = parse2();
+        if (v2 === void 0) return void 0;
+        out.push(v2);
+        if (op(",")) i++;
+        else if (!op(close)) return void 0;
+      }
+      i++;
+      return out;
+    }
+    if (op("{")) {
+      i++;
+      const out = {};
+      while (!op("}")) {
+        const k = parse2();
+        if (typeof k !== "string" || !op(":")) return void 0;
+        i++;
+        const v2 = parse2();
+        if (v2 === void 0) return void 0;
+        out[k] = v2;
+        if (op(",")) i++;
+        else if (!op("}")) return void 0;
+      }
+      i++;
+      return out;
+    }
+    return void 0;
+  };
+  const v = parse2();
+  return i === toks.length ? v : void 0;
+}
+function pythonLaunchesIn(src) {
+  const toks = pyTokens(src);
+  const imports = pyImports(toks);
+  if (![...imports.values()].some(isVllmOrigin)) return [];
+  const starts = lineStarts(src);
+  const scalars = pyScalars(toks, starts);
+  const envAt = [];
+  for (let k = 0; k + 4 < toks.length; k++) {
+    if (nameOf(toks[k]) !== "environ") continue;
+    const a = toks[k + 1];
+    const key = toks[k + 2];
+    if (a?.t === "op" && a.v === "[" && key?.t === "str" && key.v && toks[k + 3]?.t === "op" && toks[k + 3].v === "]" && toks[k + 4]?.t === "op" && toks[k + 4].v === "=") {
+      const v = pyValue([toks[k + 5]].filter(Boolean), scalars);
+      if (typeof v === "string" || typeof v === "number") envAt.push({ at: toks[k].at, key: key.v, value: String(v) });
+    } else if (a?.t === "op" && a.v === "." && nameOf(toks[k + 2]) === "setdefault" && toks[k + 3]?.t === "op" && toks[k + 3].v === "(") {
+      const { args } = pyArgs(toks, k + 3);
+      const kk = args[0] ? pyValue(args[0].toks, scalars) : void 0;
+      const vv = args[1] ? pyValue(args[1].toks, scalars) : void 0;
+      if (typeof kk === "string" && (typeof vv === "string" || typeof vv === "number")) envAt.push({ at: toks[k].at, key: kk, value: String(vv) });
+    }
+  }
+  const out = [];
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if (t.t !== "name" || !VLLM_CALLS[t.v] || toks[k + 1]?.t !== "op" || toks[k + 1].v !== "(") continue;
+    if (k > 0 && nameOf(toks[k - 1]) === "def") continue;
+    if (k > 0 && nameOf(toks[k - 1]) === "class") continue;
+    const chain = [t.v];
+    let r = k - 1;
+    while (r >= 1 && toks[r].t === "op" && toks[r].v === "." && nameOf(toks[r - 1]) !== void 0) {
+      chain.unshift(nameOf(toks[r - 1]));
+      r -= 2;
+    }
+    if (r >= 0 && toks[r].t === "op" && toks[r].v === ".") continue;
+    if (!isVllmOrigin(imports.get(chain[0]))) continue;
+    const { args } = pyArgs(toks, k + 1);
+    const spec = VLLM_CALLS[t.v];
+    const positional = args.filter((a) => !a.kw && !a.star);
+    const modelArg = args.find((a) => a.kw === "model") ?? (spec.repoPos >= 0 ? positional[spec.repoPos] : void 0);
+    const model = modelArg ? pyValue(modelArg.toks, scalars) : void 0;
+    if (typeof model !== "string" || looksLocal(model) || !/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/.test(model)) continue;
+    const words = ["vllm", "serve", model];
+    const unresolved = [];
+    let revision;
+    for (const a of args) {
+      if (a.star) {
+        unresolved.push(`${a.star}${a.toks.map((x) => "v" in x ? x.v : "").join("")}`);
+        continue;
+      }
+      if (!a.kw || a.kw === "model") continue;
+      const v = pyValue(a.toks, scalars);
+      if (v === void 0) {
+        unresolved.push(a.kw);
+        continue;
+      }
+      const flag = `--${a.kw.replace(/_/g, "-")}`;
+      if (v === null) continue;
+      if (v === true) words.push(flag);
+      else if (v === false) words.push(`--no-${a.kw.replace(/_/g, "-")}`);
+      else if (typeof v === "object") words.push(flag, JSON.stringify(v));
+      else words.push(flag, String(v));
+      if (a.kw === "revision" && typeof v === "string") revision = v;
+    }
+    const env = {};
+    for (const e of envAt) if (e.at < t.at) env[e.key] = e.value;
+    out.push({ line: lineAt(starts, t.at), words, modelId: model, ...revision ? { revision } : {}, env, unresolved });
+  }
+  return out;
+}
+function shellCommands(s2) {
+  const exec = /^\s*(?:CMD|ENTRYPOINT|RUN)\s*(\[.*\])\s*$/.exec(s2);
   if (exec) {
     try {
       const arr = JSON.parse(exec[1]);
@@ -7516,6 +8030,8 @@ function shellCommands(s) {
     } catch {
     }
   }
+  const flow = yamlExecArray(s2);
+  if (flow) return [flow];
   const cmds = [];
   let cur = [];
   let word2 = "";
@@ -7530,18 +8046,18 @@ function shellCommands(s) {
     if (cur.length) cmds.push(cur);
     cur = [];
   };
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
+  for (let i = 0; i < s2.length; i++) {
+    const c = s2[i];
     if (c === '"' || c === "'") {
-      const j = s.indexOf(c, i + 1);
-      const end = j < 0 ? s.length : j;
-      word2 += s.slice(i + 1, end);
+      const j = s2.indexOf(c, i + 1);
+      const end = j < 0 ? s2.length : j;
+      word2 += s2.slice(i + 1, end);
       inWord = true;
       i = end;
       continue;
     }
-    if (c === "\\" && i + 1 < s.length) {
-      word2 += s[++i];
+    if (c === "\\" && i + 1 < s2.length) {
+      word2 += s2[++i];
       inWord = true;
       continue;
     }
@@ -7564,6 +8080,29 @@ function shellCommands(s) {
   }
   return [...cmds, ...nested];
 }
+function yamlExecArray(s2) {
+  const m = /^\s*(?:-\s+)?[A-Za-z_][\w.-]*\s*:\s*(\[.*\])\s*$/.exec(s2);
+  if (!m) return null;
+  try {
+    const a = JSON.parse(m[1]);
+    return Array.isArray(a) && a.length > 0 && a.every((x) => typeof x === "string") ? a : null;
+  } catch {
+    return null;
+  }
+}
+function ollamaHubRef(s2) {
+  const m = /^(?:https?:\/\/)?(?:hf\.co|huggingface\.co)\/([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)(?::([\w.-]+))?$/.exec(s2);
+  return m ? { repo: m[1], ...m[2] ? { tag: m[2] } : {} } : null;
+}
+function ollamaPullOf(words) {
+  for (let i = 0; i + 2 < words.length; i++) {
+    if (!(words[i] === "ollama" || words[i].endsWith("/ollama")) || !/^(run|pull)$/.test(words[i + 1])) continue;
+    const ref = ollamaHubRef(words[i + 2]);
+    if (ref) return { verb: words[i + 1], ...ref };
+  }
+  return null;
+}
+var TRTLLM_OTHER_SUBCOMMANDS = /* @__PURE__ */ new Set(["disaggregated", "disaggregated_mpi_worker", "embeddings", "mm_embedding_serve", "rerank", "mooncake_master", "mooncake_pool_report"]);
 function logicalLines(src) {
   const raw = src.split(/\r?\n/);
   const out = [];
@@ -7571,19 +8110,19 @@ function logicalLines(src) {
   for (let i = 0; i < raw.length; i++) {
     if (/^\s*#/.test(raw[i])) continue;
     const start = i;
-    let text = clean(raw[i]);
+    let text2 = clean(raw[i]);
     let whole = raw[i];
-    while (/\\\s*$/.test(text) && i + 1 < raw.length) {
+    while (/\\\s*$/.test(text2) && i + 1 < raw.length) {
       i++;
       whole += `
 ${raw[i]}`;
       if (/^\s*#/.test(raw[i])) {
-        text = text.replace(/\\\s*$/, " \\");
+        text2 = text2.replace(/\\\s*$/, " \\");
         continue;
       }
-      text = text.replace(/\\\s*$/, " ") + clean(raw[i]);
+      text2 = text2.replace(/\\\s*$/, " ") + clean(raw[i]);
     }
-    out.push({ text, raw: whole, line: start + 1 });
+    out.push({ text: text2, raw: whole, line: start + 1 });
   }
   return out;
 }
@@ -7595,6 +8134,14 @@ function flagValue(words, names) {
     }
   }
   return { present: false };
+}
+function flagValues(words, name) {
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    if (words[i].startsWith(`${name}=`)) out.push(words[i].slice(name.length + 1));
+    else if (words[i] === name) for (let j = i + 1; j < words.length && !words[j].startsWith("--"); j++) out.push(words[j]);
+  }
+  return out;
 }
 function launchOf(words) {
   for (let i = 0; i < words.length; i++) {
@@ -7609,6 +8156,13 @@ function launchOf(words) {
       const rest = words.slice(i + 2);
       return { api: `python -m ${nx}`, model: flagValue(rest, ["--model", "--model-path"]).value, rest, repoType: "model" };
     }
+    if (w === "trtllm-serve" || w.endsWith("/trtllm-serve")) {
+      let rest = words.slice(i + 1);
+      if (rest[0] === "serve") rest = rest.slice(1);
+      else if (rest[0] && TRTLLM_OTHER_SUBCOMMANDS.has(rest[0])) return null;
+      const pos = rest[0] && !rest[0].startsWith("-") ? rest[0] : void 0;
+      return { api: "trtllm-serve", model: pos, rest, repoType: "model", revFlags: ["--hf_revision", "--revision"] };
+    }
     if ((w === "huggingface-cli" || w === "hf") && nx === "download") {
       const rest = words.slice(i + 2);
       const pos = rest.find((x, j) => !x.startsWith("-") && !(j > 0 && /^--(repo-type|revision|local-dir|cache-dir|include|exclude|token)$/.test(rest[j - 1])));
@@ -7620,29 +8174,87 @@ function launchOf(words) {
 }
 function scanShell(src, path, lineOf = (l) => l) {
   const hits = [];
-  for (const ll of logicalLines(src)) {
+  const lls = logicalLines(src);
+  for (let k = 0; k < lls.length; k++) {
+    const ll = lls[k];
     if (/#\s*nosec\b/.test(ll.raw)) continue;
-    for (const words of shellCommands(ll.text)) {
+    const flow = yamlExecArray(ll.text);
+    const args = flow && /^\s*-?\s*args\s*:/.test(lls[k + 1]?.text ?? "") ? yamlExecArray(lls[k + 1].text) : null;
+    for (const words of flow && args ? [[...flow, ...args]] : shellCommands(ll.text)) {
+      const ol = ollamaPullOf(words);
+      if (ol) {
+        hits.push({ rule: "pin/hf-unpinned", path, line: lineOf(ll.line), api: `ollama ${ol.verb}`, repo: ol.repo, repoType: "model", syntax: "shell", pinHint: "ollama", trustRemoteCode: false });
+        continue;
+      }
       const L = launchOf(words);
+      if (KEEP_PINNED && L && L.repoType === "model" && !L.api.endsWith("download")) {
+        const served = L.model && !L.model.startsWith("$") && !looksLocal(L.model) && HUB_ID.test(L.model) ? L.model : void 0;
+        for (const flag of ["--lora-modules", "--lora-paths"]) {
+          for (const v of flagValues(L.rest, flag)) {
+            let id = v.includes("=") ? v.slice(v.indexOf("=") + 1) : v;
+            if (v.startsWith("{")) {
+              try {
+                id = String(JSON.parse(v).path ?? "");
+              } catch {
+                id = "";
+              }
+            }
+            if (!id.includes("/") || looksLocal(id) || !HUB_ID.test(id)) continue;
+            hits.push({ rule: "pin/hf-unpinned", path, line: lineOf(ll.line), api: `${L.api} ${flag}`, repo: id, repoType: "model", syntax: "shell", adapter: true, trustRemoteCode: false, ...served ? { servedBase: served } : {} });
+          }
+        }
+      }
       if (!L || !L.model) continue;
-      const rev = flagValue(L.rest, ["--revision"]);
-      if (rev.present && (rev.value === void 0 || rev.value.startsWith("$") || isPinnedRevision(rev.value))) continue;
+      const rev = flagValue(L.rest, L.revFlags ?? ["--revision"]);
+      const pinned = rev.present && rev.value !== void 0 && isPinnedRevision(rev.value);
+      if (rev.present && (rev.value === void 0 || rev.value.startsWith("$") || pinned && !KEEP_PINNED)) continue;
       const line = lineOf(ll.line);
       const revision = rev.present ? rev.value : void 0;
       if (L.model.startsWith("$") || /[{}]/.test(L.model)) {
+        if (pinned) continue;
         hits.push({ rule: revision ? "pin/hf-floating-revision" : "pin/hf-unpinned-dynamic", path, line, api: L.api, repoType: L.repoType, revision, syntax: "shell" });
         continue;
       }
       if (looksLocal(L.model) || !HUB_ID.test(L.model)) continue;
-      hits.push({ rule: revision ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line, api: L.api, repo: L.model, repoType: L.repoType, revision, syntax: "shell" });
+      hits.push({ rule: revision ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line, api: L.api, repo: L.model, repoType: L.repoType, revision, syntax: "shell", ...pinned ? { pinned } : {}, ...KEEP_PINNED && flagValue(L.rest, ["--code-revision"]).present ? { codeRevision: true } : {} });
     }
   }
   return hits;
 }
+function scanModelfile(src, path) {
+  const hits = [];
+  src.split(/\r?\n/).forEach((l, i) => {
+    if (/^\s*#/.test(l) || /#\s*nosec\b/.test(l)) return;
+    const m = /^\s*FROM\s+(\S+)\s*$/i.exec(l);
+    const ref = m ? ollamaHubRef(m[1]) : null;
+    if (ref) hits.push({ rule: "pin/hf-unpinned", path, line: i + 1, api: "Modelfile FROM", repo: ref.repo, repoType: "model", syntax: "shell", pinHint: "ollama", trustRemoteCode: false });
+  });
+  return hits;
+}
+function scanNimModels(src, path, syntax) {
+  const lines = src.split(/\r?\n/);
+  const hits = [];
+  const REPO = "([A-Za-z0-9][\\w.-]*\\/[A-Za-z0-9][\\w.-]*)";
+  const inline = new RegExp(`\\b(NIM_MODEL_(?:NAME|PATH))["']?\\s*[=:]\\s*["']?hf:\\/\\/${REPO}`, "g");
+  const push = (line, key, repo) => {
+    if (looksLocal(repo) || !HUB_ID.test(repo)) return;
+    hits.push({ rule: "pin/hf-unpinned", path, line, api: `env ${key}`, repo, repoType: "model", syntax, via: "env", pinHint: "nim" });
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*#/.test(l) || /#\s*nosec\b/.test(l) || /\{\{|\$\{/.test(l)) continue;
+    for (const m of l.matchAll(inline)) push(i + 1, m[1], m[2]);
+    const name = /^\s*-\s+name\s*:\s*["']?(NIM_MODEL_(?:NAME|PATH))["']?\s*$/.exec(l);
+    const value = name ? new RegExp(`^\\s*value\\s*:\\s*["']?hf:\\/\\/${REPO}`).exec(lines[i + 1] ?? "") : null;
+    if (name && value) push(i + 2, name[1], value[1]);
+  }
+  return hits;
+}
 var YAML_MODEL_KEYS = ["base_model", "model_name_or_path", "model_name", "model_id", "pretrained_model_name_or_path", "model"];
+var YAML_CONFIG_KEYS = [...CONFIG_MODEL_KEYS].filter((k) => !YAML_MODEL_KEYS.includes(k));
 var API_PREFIXES = /* @__PURE__ */ new Set(["openai", "anthropic", "azure", "azure_ai", "bedrock", "vertex_ai", "gemini", "groq", "together_ai", "ollama", "ollama_chat", "openrouter", "mistral", "cohere", "deepseek", "fireworks_ai", "replicate", "perplexity", "xai", "huggingface", "sagemaker", "watsonx", "cloudflare", "voyage", "hosted_vllm", "text-completion-openai", "databricks", "nvidia_nim", "cerebras", "sambanova", "lm_studio"]);
 var YAML_LINE = /^(\s*)(-\s+)?([A-Za-z_][\w.-]*)\s*:\s*(.*?)\s*$/;
-var unquote = (v) => v.replace(/\s+#.*$/, "").replace(/^(["'])(.*)\1$/, "$2");
+var unquote = (v) => v.replace(/\s+#.*$/, "").replace(/^&[\w-]+\s+/, "").replace(/^(["'])(.*)\1$/, "$2");
 function scanYaml(src, path) {
   if (/^\s*litellm_params\s*:/m.test(src)) return scanShell(src, path);
   const lines = src.split(/\r?\n/);
@@ -7656,7 +8268,8 @@ function scanYaml(src, path) {
   const hits = [];
   for (let i = 0; i < lines.length; i++) {
     const p = parsed[i];
-    if (!p?.key || !YAML_MODEL_KEYS.includes(p.key)) continue;
+    if (!p?.key || !(YAML_MODEL_KEYS.includes(p.key) || YAML_CONFIG_KEYS.includes(p.key))) continue;
+    const viaConfig = !YAML_MODEL_KEYS.includes(p.key);
     if (/#\s*nosec\b/.test(lines[i])) continue;
     const value = unquote(p.value);
     if (!value || !value.includes("/") || /[${}]/.test(value) || looksLocal(value) || !HUB_ID.test(value)) continue;
@@ -7679,16 +8292,261 @@ function scanYaml(src, path) {
         }
       }
     }
-    const rev = sib.find((s) => /revision/i.test(s.key) && !/tokenizer|code/i.test(s.key));
+    const rev = sib.find((s2) => /revision/i.test(s2.key) && !/tokenizer|code/i.test(s2.key));
     let revision;
     if (rev) {
       const v = unquote(rev.value);
-      if (!v || /[${}]/.test(v) || isPinnedRevision(v)) continue;
+      if (!v || /[${}]/.test(v) || isPinnedRevision(v) && !KEEP_PINNED) continue;
       revision = v;
     }
-    hits.push({ rule: revision ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line: i + 1, api: `${p.key}:`, repo: value, repoType: "model", revision, syntax: "yaml" });
+    const pinned = revision !== void 0 && isPinnedRevision(revision);
+    hits.push({ rule: revision ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line: i + 1, api: `${p.key}:`, repo: value, repoType: "model", revision, syntax: "yaml", ...viaConfig ? { via: "config" } : {}, ...pinned ? { pinned } : {} });
   }
   return [...hits, ...scanShell(src, path)];
+}
+var MANIFEST_MODEL_KEYS = { model_source: "ray-serve", modelURL: "vllm-stack", hfModelId: "manifest", hf_model_id: "manifest", modelID: "manifest", modelId: "manifest" };
+var HF_URI = /hf:\/\/([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)(?:[:@]([\w.-]+))?/g;
+var MODEL_FLAG = /--(model[_-]id|model[_-]path|model[_-]name[_-]or[_-]path|model)(?:=|\s+|["']\s*,\s*["'])["']?([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)(?=["'\s,\]]|$)/g;
+var REVISION_FLAG = /--(?:model[_-])?revision(?:=|\s+|["']\s*,\s*["'])["']?([\w.-]+)/;
+var TRUST_FLAG = /--trust[_-]remote[_-]code\b(?!\s*=\s*["']?false)/i;
+function scanManifestModels(src, path) {
+  const lines = src.split(/\r?\n/);
+  const hits = [];
+  const bare = (l) => l.replace(/\s+#.*$/, "");
+  const templated = (s2) => /\{\{|\$\{|\$\(/.test(s2);
+  const indent = (l) => l.search(/\S/);
+  const blockAround = (i) => {
+    const col = indent(lines[i]);
+    let a = i;
+    while (a > 0 && (lines[a - 1].trim() === "" || indent(lines[a - 1]) >= col || /^\s*#/.test(lines[a - 1]))) a--;
+    a = Math.max(0, a - 2);
+    let b = i;
+    while (b + 1 < lines.length && (lines[b + 1].trim() === "" || indent(lines[b + 1]) >= col || /^\s*#/.test(lines[b + 1]))) b++;
+    return lines.slice(a, b + 1).filter((l) => !/^\s*#/.test(l)).map(bare).join("\n");
+  };
+  const underDataset = (i) => {
+    let col = indent(lines[i]);
+    for (let j = i - 1; j >= 0 && col > 0; j--) {
+      const l = lines[j];
+      if (!l.trim() || /^\s*#/.test(l)) continue;
+      const c = indent(l);
+      if (c < col) {
+        if (/^\s*-?\s*datasets?\s*:/.test(l)) return true;
+        col = c;
+      }
+    }
+    return false;
+  };
+  const push = (i, api, repo, rev, hint, extra = {}) => {
+    if (looksLocal(repo) || !HUB_ID.test(repo)) return;
+    const pinned = rev !== void 0 && isPinnedRevision(rev);
+    hits.push({ rule: rev ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line: i + 1, api, repo, repoType: "model", revision: rev, syntax: "yaml", pinHint: hint, ...pinned ? { pinned } : {}, ...extra });
+  };
+  const docStart = [];
+  for (let i = 0, d = 0; i < lines.length; i++) {
+    if (/^---\s*$/.test(lines[i])) d = i + 1;
+    docStart[i] = d;
+  }
+  const docOf = (i) => {
+    const a = docStart[i];
+    let b = a;
+    while (b < lines.length && !/^---\s*$/.test(lines[b])) b++;
+    return lines.slice(a, b).join("\n");
+  };
+  const kindOf = (i) => /^kind:\s*["']?(\w+)/m.exec(docOf(i))?.[1];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*#/.test(lines[i]) || /#\s*nosec\b/.test(lines[i])) continue;
+    const line = bare(lines[i]);
+    if (templated(line)) continue;
+    const key = YAML_LINE.exec(line);
+    const k = key?.[3];
+    if (k === "artifactURL") {
+      const am = /^["']?(?:huggingface|hf):\/\/([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)\/?["']?$/.exec(key[4].trim());
+      if (am) push(i, "artifactURL: huggingface://", am[1], void 0, "aibrix", kindOf(i) === "ModelAdapter" ? { adapter: true } : {});
+      continue;
+    }
+    for (const m of line.matchAll(HF_URI)) {
+      if (k === "uri" && (kindOf(i) === "ModelService" || /^\s*modelArtifacts\s*:/m.test(docOf(i)))) {
+        const rev = REVISION_FLAG.exec(docOf(i).split("\n").filter((l) => !/^\s*#/.test(l)).map((l) => bare(l).replace(/^\s*-\s+/, " ")).join(" "))?.[1];
+        push(i, "modelArtifacts.uri: hf://", m[1], rev && !templated(rev) ? rev : void 0, "llmd-modelservice");
+        continue;
+      }
+      const hint2 = k === "storageUri" ? "kserve-uri" : "uri";
+      push(i, `${k ?? "uri"}: hf://`, m[1], m[2], hint2, underDataset(i) ? { repoType: "dataset" } : {});
+    }
+    const exec = k === "command" ? yamlExecArray(line) : null;
+    if (exec && exec.length === 2 && /(^|\/)vllm$/.test(exec[0]) && exec[1] === "serve") {
+      const col = indent(lines[i]);
+      let j = i + 1;
+      const isArgs = (l) => /^\s*args\s*:\s*$/.test(l);
+      while (j < lines.length && (!lines[j].trim() || /^\s*#/.test(lines[j]) || indent(lines[j]) > col || indent(lines[j]) === col && !/^\s*-/.test(lines[j]) && !isArgs(lines[j]))) j++;
+      if (j < lines.length && indent(lines[j]) === col && isArgs(lines[j])) {
+        const items = [];
+        for (let q = j + 1; q < lines.length; q++) {
+          if (!lines[q].trim() || /^\s*#/.test(lines[q])) continue;
+          const m = /^(\s*)-\s+(.*)$/.exec(bare(lines[q]));
+          if (!m || m[1].length < col) break;
+          items.push({ v: unquote(m[2].trim()), line: q });
+        }
+        const first = items[0];
+        if (first && first.v.includes("/") && !first.v.startsWith("-") && !templated(first.v)) {
+          const rev = REVISION_FLAG.exec(items.map((x) => x.v).join(" "))?.[1];
+          push(first.line, "vllm serve", first.v, rev && !templated(rev) ? rev : void 0, "engine-arg");
+        }
+      }
+    }
+    if (k === "hf" && !key[4].trim() && kindOf(i) === "NIMCache") {
+      const col = indent(lines[i]);
+      const sib = {};
+      let childCol = -1;
+      for (let j = i + 1; j < lines.length && (lines[j].trim() === "" || /^\s*#/.test(lines[j]) || indent(lines[j]) > col); j++) {
+        if (!lines[j].trim() || /^\s*#/.test(lines[j])) continue;
+        if (childCol < 0) childCol = indent(lines[j]);
+        const q = YAML_LINE.exec(bare(lines[j]));
+        if (q && indent(lines[j]) === childCol) sib[q[3]] = unquote(q[4]);
+      }
+      const endpoint = sib.endpoint ?? "";
+      if (sib.namespace && sib.modelName && /^https?:\/\/(www\.)?huggingface\.co\/?$/.test(endpoint)) {
+        const rev = sib.revision && !templated(sib.revision) ? sib.revision : void 0;
+        const at2 = lines.findIndex((l, j) => j > i && /^\s*modelName\s*:/.test(l));
+        push(at2 >= 0 ? at2 : i, "NIMCache spec.source.hf", `${sib.namespace}/${sib.modelName}`, rev, "nimcache");
+      }
+    }
+    for (const m of line.matchAll(MODEL_FLAG)) {
+      const block = blockAround(i);
+      const rev = REVISION_FLAG.exec(block)?.[1];
+      const kserve = /model[_-]id/.test(m[1]) && /--model_name\b|modelFormat|huggingface/i.test(`${block}
+${src.slice(0, 4e3)}`);
+      push(i, `--${m[1]}`, m[2], rev && !templated(rev) ? rev : void 0, kserve ? "kserve-arg" : "engine-arg", { trustRemoteCode: TRUST_FLAG.test(block) });
+    }
+    const hint = key && MANIFEST_MODEL_KEYS[key[3]];
+    if (hint) {
+      const value = unquote(key[4]);
+      if (value.includes("/") && !value.includes("://")) push(i, `${key[3]}:`, value, void 0, hint);
+    }
+  }
+  return hits;
+}
+function scanOciModelRefs(src) {
+  const lines = src.split(/\r?\n/);
+  const out = [];
+  const digestOf = (r) => /@(sha256:[0-9a-f]{64})$/i.exec(r)?.[1] ?? null;
+  const bare = (l) => l.replace(/\s+#.*$/, "");
+  const parentKey = (i) => {
+    const col = lines[i].search(/\S/);
+    for (let j = i - 1; j >= 0; j--) {
+      if (!lines[j].trim() || /^\s*#/.test(lines[j])) continue;
+      if (lines[j].search(/\S/) < col) return YAML_LINE.exec(bare(lines[j]))?.[3];
+    }
+    return void 0;
+  };
+  let kind = "";
+  for (let i = 0; i < lines.length; i++) {
+    const l = bare(lines[i]);
+    if (/^---\s*$/.test(l)) {
+      kind = "";
+      continue;
+    }
+    const km = /^kind:\s*["']?(\w+)/.exec(l);
+    if (km) kind = km[1];
+    if (/^\s*#/.test(lines[i]) || /\{\{|\$\{/.test(l)) continue;
+    const key = YAML_LINE.exec(l);
+    if (!key) continue;
+    const v = unquote(key[4]);
+    const k = key[3];
+    const uri = /^(oci|kit):\/\/(\S+)$/.exec(v);
+    if (uri && (k === "storageUri" || k === "uri")) out.push({ line: i + 1, api: `${k}: ${uri[1]}://`, ref: `${uri[1]}://${uri[2]}`, digest: digestOf(uri[2]), pinnable: true });
+    else if (k === "modelRef" && v && /model\.csi\.modelpack\.org/.test(lines.slice(Math.max(0, i - 6), i).join("\n"))) out.push({ line: i + 1, api: "ModelPack csi modelRef", ref: v, digest: digestOf(v), pinnable: true });
+    else if (k === "modelPuller" && kind === "NIMCache" && v && parentKey(i) === "ngc") out.push({ line: i + 1, api: "NIMCache modelPuller", ref: v, digest: digestOf(v), pinnable: true });
+    else if (k === "repository" && kind === "NIMService" && v && /^\s*image\s*:\s*$/.test(bare(lines[i - 1] ?? ""))) {
+      const tag = lines.slice(i + 1, i + 6).map((x) => /^\s*tag\s*:\s*(.+)$/.exec(bare(x))?.[1]).find(Boolean);
+      out.push({ line: i + 1, api: "NIMService image", ref: `${v}:${tag ? unquote(tag) : ""}`, digest: null, pinnable: false });
+    }
+  }
+  return out;
+}
+var OLLAMA_HUB_DOC = "https://huggingface.co/docs/hub/en/ollama";
+var OLLAMA_IMPORT_DOC = "https://github.com/ollama/ollama/blob/main/docs/import.mdx";
+var NIM_CONFIG_DOC = "https://docs.nvidia.com/nim/large-language-models/latest/configuration.html";
+function manifestPinFix(hint, id, sha) {
+  switch (hint) {
+    case "kserve-uri":
+      return `storageUri: hf://${id}:${sha} (KServe reads hf://owner/model[:revision])`;
+    case "uri":
+      return `hf://${id}:${sha} where the chart passes the address to KServe's storage initializer; otherwise download that commit to a volume (hf download ${id} --revision ${sha}) and point the chart at the volume`;
+    case "kserve-arg":
+      return `- --model_revision=${sha} next to --model_id (the KServe Hugging Face runtime's flag)`;
+    case "engine-arg":
+      return `--revision ${sha} in the same argument list`;
+    case "ray-serve":
+      return `revision: ${sha} under engine_kwargs of this llm_config (Ray Serve passes engine_kwargs to vLLM)`;
+    case "vllm-stack":
+      return `"--revision", "${sha}" in this model's vllmConfig.extraArgs`;
+    case "manifest":
+      return `state commit ${sha} where this format takes a revision; if it takes none, download that commit to a volume (hf download ${id} --revision ${sha}) and serve from the volume`;
+    case "ollama":
+      return `Ollama's hf.co/${id} reference has no place for a commit (the tag after the colon picks a quantization or a file: ${OLLAMA_HUB_DOC}), so it pulls what the repository has that day. To hold one revision, download the GGUF at a commit (hf download ${id} <file>.gguf --revision ${sha} --local-dir <dir>), write a Modelfile with FROM <dir>/<file>.gguf, and build it with ollama create <name> (${OLLAMA_IMPORT_DOC})`;
+    case "aibrix":
+      return `AIBrix's artifactURL has no place for a commit (pkg/controller/modeladapter/utils.go reads the whole huggingface:// path as the repository id), so every load takes what ${id} has on main. To hold one commit, copy it (hf download ${id} --revision ${sha} --local-dir <dir>) to s3:// or a volume and point artifactURL there`;
+    case "nimcache":
+      return `revision: ${sha} under spec.source.hf of this NIMCache (the NIM operator's HuggingFaceHubSource takes a commit, a branch or a tag)`;
+    case "llmd-modelservice":
+      return `--revision ${sha} in the decode (and prefill) container's args: llm-d passes the hf:// path to vLLM as the model and takes no revision in the URI`;
+    case "nim":
+      return `NIM's hf:// source has no documented revision, so the container loads what ${id} has on main when it starts. To hold one commit, download it (hf download ${id} --revision ${sha} --local-dir <dir>) and point NIM_MODEL_PATH (NIM_MODEL_NAME before NIM 2.0) at that directory, which both accept (${NIM_CONFIG_DOC})`;
+  }
+}
+var MODEL_ENV = /^(HF_|HUGGING_FACE_HUB_|VLLM_|TGI_|TEI_)?MODEL(_ID|_NAME|_REPO|_NAME_OR_PATH)?$/;
+var REVISION_ENV = /^(HF_|VLLM_|TGI_|TEI_)?(MODEL_)?REVISION$/;
+var CODE_REVISION_ENV = /CODE_REVISION$/;
+function envPairs(src) {
+  const out = [];
+  const lines = src.split(/\r?\n/);
+  const q = (v) => unquote(v.trim());
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*#/.test(l) || /#\s*nosec\b/.test(l)) continue;
+    let m = /^\s*-\s+name\s*:\s*["']?([A-Z][A-Z0-9_]*)["']?\s*$/.exec(l);
+    if (m) {
+      const nx = /^\s*value\s*:\s*(.+?)\s*$/.exec(lines[i + 1] ?? "");
+      if (nx) out.push({ key: m[1], value: q(nx[1]), line: i + 1 });
+      continue;
+    }
+    if (m = /^\s*(?:-\s+)?["']?([A-Z][A-Z0-9_]*)=([^\s"']+)["']?\s*$/.exec(l)) {
+      out.push({ key: m[1], value: q(m[2]), line: i + 1 });
+      continue;
+    }
+    if (m = /^\s*([A-Z][A-Z0-9_]*)\s*:\s*(\S.*?)\s*$/.exec(l)) {
+      out.push({ key: m[1], value: q(m[2]), line: i + 1 });
+      continue;
+    }
+    if (m = /^\s*(?:ENV|export)\s+(.+)$/.exec(l)) {
+      const body = m[1].replace(/\s*\\\s*$/, "");
+      const kv = [...body.matchAll(/([A-Z][A-Z0-9_]*)=("[^"]*"|'[^']*'|\S+)/g)];
+      if (kv.length) for (const x of kv) out.push({ key: x[1], value: q(x[2]), line: i + 1 });
+      else {
+        const sp = /^([A-Z][A-Z0-9_]*)\s+(\S+)\s*$/.exec(body);
+        if (sp) out.push({ key: sp[1], value: q(sp[2]), line: i + 1 });
+      }
+    }
+  }
+  return out;
+}
+function scanEnvModels(src, path, syntax) {
+  const pairs2 = envPairs(src);
+  const rev = pairs2.find((p) => REVISION_ENV.test(p.key) && !CODE_REVISION_ENV.test(p.key));
+  const codeRevision = pairs2.some((p) => CODE_REVISION_ENV.test(p.key));
+  const trustRemoteCode = pairs2.some((p) => /TRUST_REMOTE_CODE$/.test(p.key) && /^(1|true|yes)$/i.test(p.value));
+  const hits = [];
+  for (const p of pairs2) {
+    if (!MODEL_ENV.test(p.key)) continue;
+    const v = p.value;
+    if (!v.includes("/") || /[${}]/.test(v) || looksLocal(v) || !HUB_ID.test(v) || API_PREFIXES.has(v.split("/")[0].toLowerCase())) continue;
+    const revision = rev && !/[${}]/.test(rev.value) ? rev.value : void 0;
+    const pinned = revision !== void 0 && isPinnedRevision(revision);
+    hits.push({ rule: revision ? "pin/hf-floating-revision" : "pin/hf-unpinned", path, line: p.line, api: `env ${p.key}`, repo: v, repoType: "model", revision, syntax, via: "env", trustRemoteCode, ...pinned ? { pinned } : {}, ...codeRevision ? { codeRevision } : {} });
+  }
+  return hits;
 }
 function scanNotebook(raw, path) {
   let nb;
@@ -7703,20 +8561,20 @@ function scanNotebook(raw, path) {
   const pyMap = [];
   const shell = [];
   const shellMap = [];
-  for (const cell of nb.cells ?? []) {
-    const parts = Array.isArray(cell.source) ? cell.source : typeof cell.source === "string" ? cell.source.split(/(?<=\n)/) : [];
-    const at = [];
+  for (const cell2 of nb.cells ?? []) {
+    const parts = Array.isArray(cell2.source) ? cell2.source : typeof cell2.source === "string" ? cell2.source.split(/(?<=\n)/) : [];
+    const at2 = [];
     for (const part of parts) {
       const enc = JSON.stringify(part);
       const found = raw.indexOf(enc, cursor);
       if (found >= 0) {
-        at.push(lineAt(rawStarts, found));
+        at2.push(lineAt(rawStarts, found));
         cursor = found + enc.length;
-      } else at.push(at[at.length - 1] ?? lineAt(rawStarts, cursor));
+      } else at2.push(at2[at2.length - 1] ?? lineAt(rawStarts, cursor));
     }
-    if (cell.cell_type !== "code") continue;
+    if (cell2.cell_type !== "code") continue;
     const ls = parts.join("").split("\n");
-    const where2 = (i) => at[i] ?? at[at.length - 1] ?? 1;
+    const where2 = (i) => at2[i] ?? at2[at2.length - 1] ?? 1;
     const shellCell = /^\s*%%(bash|sh|script)\b/.test(ls[0] ?? "");
     ls.forEach((l, i) => {
       const isShell = shellCell ? i > 0 : /^\s*!/.test(l);
@@ -7731,35 +8589,64 @@ function scanNotebook(raw, path) {
     ...scanShell(shell.join("\n"), path, (l) => shellMap[l - 1] ?? 1)
   ].sort((a, b) => a.line - b.line);
 }
-function scanPins(path, text) {
+function scanPins(path, text2) {
   switch (pinFileKind(path)) {
     case "python":
-      return scanPython(text, path);
+      return scanPython(text2, path);
     case "notebook":
-      return scanNotebook(text, path);
+      return scanNotebook(text2, path);
     case "shell":
-      return scanShell(text, path);
-    case "yaml":
-      return scanYaml(text, path);
+      return [...scanShell(text2, path), ...scanNimModels(text2, path, "shell")].sort((a, b) => a.line - b.line);
+    case "modelfile":
+      return scanModelfile(text2, path);
+    case "yaml": {
+      const own = [...scanYaml(text2, path), ...scanNimModels(text2, path, "yaml")];
+      const seen = new Set(own.map((h) => `${h.line}|${h.repo}`));
+      const uris = scanManifestModels(text2, path).filter((h) => (h.pinHint === "kserve-uri" || h.pinHint === "uri") && !h.pinned && !seen.has(`${h.line}|${h.repo}`));
+      return [...own, ...uris].sort((a, b) => a.line - b.line);
+    }
     default:
       return [];
   }
 }
+function scanModelRefs(path, text2) {
+  KEEP_PINNED = true;
+  try {
+    const refKind = refFileKind(path);
+    if (refKind === "adapter") return scanAdapterConfig(text2, path);
+    if (refKind === "json-config") return scanConfigJson(text2, path);
+    const kind = pinFileKind(path);
+    const env = kind === "yaml" || kind === "shell" ? scanEnvModels(text2, path, kind) : [];
+    const manifest = kind === "yaml" ? scanManifestModels(text2, path) : [];
+    const hits = [...scanPins(path, text2).filter((h) => h.repo), ...env, ...manifest];
+    const seen = /* @__PURE__ */ new Set();
+    return hits.filter((h) => {
+      const k = `${h.line}|${h.repo}|${h.revision ?? ""}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  } finally {
+    KEEP_PINNED = false;
+  }
+}
 function pinSpelling(syntax, sha) {
-  return syntax === "python" ? `revision="${sha}"` : syntax === "shell" ? `--revision ${sha}` : `model_revision: ${sha}`;
+  return syntax === "python" ? `revision="${sha}"` : syntax === "shell" ? `--revision ${sha}` : syntax === "json" ? `"revision": "${sha}"` : `model_revision: ${sha}`;
 }
 function fromPinCheck(hits, opts = {}) {
   return hits.map((h) => {
     const meta = PIN_RULE_META[h.rule];
-    const what = !h.repo ? `${h.api} with a repo id from a variable` : h.syntax === "python" ? `${h.api}("${h.repo}")` : `${h.api} ${h.repo}`;
-    const title = h.rule === "pin/hf-floating-revision" ? `${what} pins "${h.revision}", a name that can move, not a commit` : h.rule === "pin/hf-unpinned-dynamic" ? `${what} and no revision` : `${what} has no revision: it loads whatever main is when the job runs`;
+    const what = !h.repo ? `${h.api} with a repo id from a variable` : h.syntax === "python" ? `${h.api}("${h.repo}")` : h.pinHint === "ollama" ? `${h.api} hf.co/${h.repo}` : h.pinHint === "nim" ? `${h.api}=hf://${h.repo}` : `${h.api} ${h.repo}`;
+    const noPinSyntax = h.pinHint === "ollama" || h.pinHint === "nim";
+    const title = noPinSyntax ? `${what} has no revision, and ${h.pinHint === "ollama" ? "Ollama's hf.co reference" : "NIM's hf:// source"} cannot take one: it loads whatever main is when it runs` : h.rule === "pin/hf-floating-revision" ? `${what} pins "${h.revision}", a name that can move, not a commit` : h.rule === "pin/hf-unpinned-dynamic" ? `${what} and no revision` : `${what} has no revision: it loads whatever main is when the job runs`;
     const key = h.repo ? `${h.repoType}:${h.repo}` : void 0;
     const sha = key ? opts.shas?.[key] : void 0;
     const base = h.repoType === "dataset" ? "datasets/" : "";
-    const pin = sha ? `Pin ${pinSpelling(h.syntax, sha)} (the commit main pointed at${opts.resolvedOn ? ` on ${opts.resolvedOn}` : ""}).` : h.repo ? `Pin a full 40-character commit: ${pinSpelling(h.syntax, "<sha>")}, from https://huggingface.co/${base}${h.repo}/commits/main (\`neurarch pin-check --resolve\` looks it up).` : `If the value is a Hub id, pass a commit with it: ${pinSpelling(h.syntax, "<sha>")}.`;
-    const annotate = / download$/.test(h.api) && h.repo ? ` Put \`# renovate: hf-model=${h.repo}\` on the line above so Renovate finds the pin.` : "";
+    const spell = (x) => h.pinHint && h.repo ? manifestPinFix(h.pinHint, h.repo, x) : pinSpelling(h.syntax, x);
+    const pin = sha ? `Pin ${spell(sha)} (the commit main pointed at${opts.resolvedOn ? ` on ${opts.resolvedOn}` : ""}).` : h.repo ? `Pin a full 40-character commit: ${spell("<sha>")}, from https://huggingface.co/${base}${h.repo}/commits/main (\`neurarch pin-check --resolve\` looks it up).` : `If the value is a Hub id, pass a commit with it: ${pinSpelling(h.syntax, "<sha>")}.`;
+    const annotate = (/ download$/.test(h.api) || h.api === "trtllm-serve") && h.repo ? ` Put \`# renovate: hf-model=${h.repo}\` on the line above so Renovate finds the pin.` : "";
     const renovate = h.repoType === "model" ? ` Then extend ${RENOVATE_PRESET_URL} in renovate.json: Renovate opens a PR when a tracked model's main moves, linking what changed (${CHANGE_FEEDS_URL}).${annotate}` : "";
-    const fix = `${pin}${renovate}`;
+    const fix = noPinSyntax && h.repo ? `${manifestPinFix(h.pinHint, h.repo, sha ?? "<sha>")}.` : `${pin}${renovate}`;
     return {
       checker: "pin",
       rule: h.rule,
@@ -7772,6 +8659,28 @@ function fromPinCheck(hits, opts = {}) {
       line: h.line
     };
   });
+}
+var ARCHIVED_ENGINES = {
+  tgi: {
+    label: "Text Generation Inference (TGI)",
+    pattern: /\btext-generation-launcher\b|ghcr\.io\/huggingface\/text-generation-inference|\btext-generation-inference:[\w.-]+/,
+    lastRelease: "v3.3.7 (2025-12-19)",
+    url: "https://github.com/huggingface/text-generation-inference"
+  }
+};
+function archivedEnginesIn(text2) {
+  return Object.keys(ARCHIVED_ENGINES).filter((k) => ARCHIVED_ENGINES[k].pattern.test(text2));
+}
+function archivedEngineFinding(engine) {
+  const e = ARCHIVED_ENGINES[engine];
+  return {
+    lane: "hygiene",
+    severity: "low",
+    kind: "engine-archived",
+    message: `${e.label} is archived on GitHub; its last release is ${e.lastRelease}. It keeps running, but no release will fix what breaks next, and new models will not be added.`,
+    fix: "plan a move to a maintained engine (vLLM or SGLang read the same Hub models); neurarch serve-check checks the new launch before it goes live",
+    url: e.url
+  };
 }
 
 // src/utils/policy/sarif.ts
@@ -7791,7 +8700,7 @@ var CHECKER_TEXT = {
   admission: "Admission verdict from a scheduler hook (SkyPilot, SLURM).",
   pin: "Hugging Face download pinning (neurarch pin-check), aligned with Bandit B615: a download without a commit sha loads whatever the branch points at when the job runs."
 };
-var slug = (s) => s.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "run";
+var slug = (s2) => s2.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "run";
 var humanize = (rule) => {
   const [ns, id] = rule.split("/");
   return `${ns}: ${(id ?? "").replace(/-/g, " ")}`;
@@ -7822,13 +8731,13 @@ Severity in this repo is set by \`.neurarch.yml\` (\`rules: { ${id}: off | info 
   });
   const ruleIndex = new Map(ruleIds.map((id, i) => [id, i]));
   const texts = /* @__PURE__ */ new Map();
-  const text = (p) => {
+  const text2 = (p) => {
     if (!texts.has(p)) texts.set(p, input.readText(p));
     return texts.get(p);
   };
   const hashes = /* @__PURE__ */ new Map();
   const hashOf = (p, line) => {
-    const t = text(p);
+    const t = text2(p);
     if (t == null) return void 0;
     if (!hashes.has(p)) hashes.set(p, allLineHashes(t));
     return hashes.get(p).get(line);
@@ -7841,7 +8750,7 @@ Severity in this repo is set by \`.neurarch.yml\` (\`rules: { ${id}: off | info 
       line = j.line;
     } else if (j.path ?? input.source) {
       uri = j.path ?? input.source;
-      line = anchorLine(j.rule, j.model ?? input.model, text(uri), input.changed?.get(uri)).line;
+      line = anchorLine(j.rule, j.model ?? input.model, text2(uri), input.changed?.get(uri)).line;
     } else if (input.policyFile) {
       uri = input.policyFile;
       line = 1;
@@ -7873,6 +8782,1413 @@ Severity in this repo is set by \`.neurarch.yml\` (\`rules: { ${id}: off | info 
   };
 }
 
+// src/utils/policy/adapterCheck.ts
+var LORA_SUFFIX = /\.(lora_A|lora_B|lora_embedding_A|lora_embedding_B|lora_magnitude_vector)(\.[\w-]+)?(\.weight)?$/;
+var GENERIC = /* @__PURE__ */ new Set(["model", "base_model"]);
+function loraModulePaths(tensorNames) {
+  const out = /* @__PURE__ */ new Set();
+  for (const n of tensorNames) {
+    const m = LORA_SUFFIX.exec(n);
+    if (!m) continue;
+    out.add(n.slice(0, m.index).replace(/^base_model\.model\./, ""));
+  }
+  return [...out].sort();
+}
+var inc = (o, k) => {
+  o[k] = (o[k] ?? 0) + 1;
+};
+var top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0]?.[0];
+var sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+function adapterLayout(adapterTensors, baseTensors) {
+  const paths = loraModulePaths(adapterTensors);
+  const mods = /* @__PURE__ */ new Set();
+  for (const n2 of baseTensors) mods.add(n2.replace(/\.(weight|bias)$/, ""));
+  if (!paths.length || !mods.size) return null;
+  const tails = /* @__PURE__ */ new Map();
+  for (const m of mods) {
+    const parts = m.split(".");
+    for (let i = 0; i < parts.length; i++) {
+      const t = parts.slice(i).join(".");
+      if (!tails.has(t)) tails.set(t, m);
+    }
+  }
+  const r = { modules: paths.length, exact: 0, sameLayout: 0, missingWrapper: {}, extraWrapper: {}, noMatch: 0, tiedHead: 0, verdict: "mixed" };
+  const storesHead = [...mods].some((m) => m === "lm_head" || m.endsWith(".lm_head"));
+  for (const p of paths) {
+    if (mods.has(p)) {
+      r.exact++;
+      continue;
+    }
+    if (!storesHead && (p === "lm_head" || p.endsWith(".lm_head"))) {
+      r.tiedHead++;
+      continue;
+    }
+    const parts = p.split(".");
+    let at2 = -1;
+    let base = "";
+    for (let i = 0; i < parts.length && parts.length - i >= 3; i++) {
+      const hit2 = tails.get(parts.slice(i).join("."));
+      if (hit2) {
+        at2 = i;
+        base = hit2;
+        break;
+      }
+    }
+    if (at2 < 0) {
+      r.noMatch++;
+      continue;
+    }
+    const bparts = base.split(".");
+    const pa = parts.slice(0, at2).filter((s2) => !GENERIC.has(s2));
+    const pb = bparts.slice(0, bparts.length - (parts.length - at2)).filter((s2) => !GENERIC.has(s2));
+    const sa = new Set(pa);
+    const sb = new Set(pb);
+    if ([...pa].sort().join(".") === [...pb].sort().join(".")) r.sameLayout++;
+    else if (pa.every((s2) => sb.has(s2))) inc(r.missingWrapper, [...sb].filter((s2) => !sa.has(s2)).sort().join("."));
+    else if (pb.every((s2) => sa.has(s2))) inc(r.extraWrapper, [...sa].filter((s2) => !sb.has(s2)).sort().join("."));
+    else r.noMatch++;
+  }
+  const missing = sum(r.missingWrapper);
+  const extra = sum(r.extraWrapper);
+  const n = r.modules - r.tiedHead;
+  if (r.exact + r.sameLayout === n) r.verdict = "match";
+  else if (r.noMatch === n) r.verdict = "no-match";
+  else if (missing >= n * 0.9) {
+    r.verdict = "missing-wrapper";
+    r.wrapper = top(r.missingWrapper);
+  } else if (extra >= n * 0.9) {
+    r.verdict = "extra-wrapper";
+    r.wrapper = top(r.extraWrapper);
+  }
+  return r;
+}
+function versionBefore(version, than) {
+  const m = version ? /^v?(\d+)\.(\d+)(?:\.(\d+))?/.exec(version) : null;
+  if (!m) return void 0;
+  const v = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+  for (let i = 0; i < 3; i++) if (v[i] !== than[i]) return v[i] < than[i];
+  return false;
+}
+var VLLM_WRAPPER_FIX = [0, 33, 0];
+var VLLM_RSLORA_SINCE = [0, 7, 0];
+var VLLM_RSLORA_PR = "https://github.com/vllm-project/vllm/pull/6909";
+var VLLM_DORA_SRC = "https://github.com/vllm-project/vllm/blob/6d779a4ff1f8d1e5dd4c7990bb8c314f40b9cba5/vllm/lora/peft_helper.py";
+var SGLANG_LORA_SRC = "https://github.com/sgl-project/sglang/blob/db88d15323728480c2bc1c7bc4fbd55609fcfec6/python/sglang/srt/lora/lora.py";
+var SGLANG_DORA_SRC = "https://github.com/sgl-project/sglang/blob/db88d15323728480c2bc1c7bc4fbd55609fcfec6/python/sglang/srt/lora/lora_manager.py";
+function adapterScalingFindings(a) {
+  const out = [];
+  const e = a.engine;
+  if (!e) return out;
+  const where2 = e.version ? `${e.name === "vllm" ? "vLLM" : "SGLang"} ${e.version}` : e.name === "vllm" ? "vLLM" : "SGLang";
+  if (a.dora) {
+    out.push(e.name === "vllm" ? { lane: "behavior", severity: "high", kind: "adapter-dora", message: `adapter_config.json sets use_dora: vLLM does not support DoRA and refuses the adapter at load ("vLLM does not yet support DoRA.", from 0.6.5 through main on 2026-11-29).`, fix: "Merge the DoRA adapter into the base and serve the merged weights, or serve it through PEFT.", url: VLLM_DORA_SRC } : { lane: "behavior", severity: "high", kind: "adapter-dora", message: `adapter_config.json sets use_dora: SGLang refuses DoRA adapters at load ("LoRA serving currently doesn't support DoRA adapters", main on 2026-11-29).`, fix: "Merge the DoRA adapter into the base and serve the merged weights, or serve it through PEFT.", url: SGLANG_DORA_SRC });
+  }
+  if (a.rslora) {
+    const what = "adapter_config.json sets use_rslora, so PEFT scales the update by lora_alpha / sqrt(r); an engine that ignores it scales by lora_alpha / r and serves different output with no error";
+    if (e.name === "sglang") out.push({ lane: "behavior", severity: "high", kind: "adapter-rslora", message: `${what}. ${where2} scales every adapter by lora_alpha / r (main on 2026-11-29 does not read use_rslora).`, fix: "Merge the adapter into the base before serving, or re-export it with use_rslora false and lora_alpha multiplied by sqrt(r), which gives the same update under alpha / r scaling.", url: SGLANG_LORA_SRC });
+    else {
+      const old = versionBefore(e.version, VLLM_RSLORA_SINCE);
+      if (old === true) out.push({ lane: "behavior", severity: "high", kind: "adapter-rslora", message: `${what}. ${where2} ignores use_rslora: rsLoRA scaling is applied from vLLM 0.7.0.`, fix: "Serve on vLLM 0.7.0 or later, or merge the adapter into the base before serving.", url: VLLM_RSLORA_PR });
+      else if (old === void 0) out.push({ lane: "behavior", severity: "medium", kind: "adapter-rslora", message: `${what}. vLLM applies rsLoRA from 0.7.0 and ignores it before; the engine version is not in this file.`, fix: "State the vLLM version (a pinned image or vllm==), and serve on 0.7.0 or later.", url: VLLM_RSLORA_PR });
+    }
+  }
+  return out;
+}
+function assessAdapter(a) {
+  const out = [];
+  const l = a.layout;
+  if (l?.verdict === "missing-wrapper" && l.wrapper === "language_model") {
+    const before = a.engine?.name === "vllm" ? versionBefore(a.engine.version, VLLM_WRAPPER_FIX) : void 0;
+    const where2 = a.engine?.name === "vllm" && a.engine.version ? `vLLM ${a.engine.version}` : "vLLM";
+    const what = `${l.modules} of this adapter's modules are named without the language_model level that ${a.base} keeps them under (usually because it was trained through a text-only class).`;
+    if (before === true) out.push({ lane: "behavior", severity: "high", kind: "adapter-noop-wrapper", message: `${what} ${where2} loads it without an error and applies none of it: the output is the base model's. Fixed in vLLM 0.33.0.`, fix: "Serve on vLLM 0.33.0 or later, or merge the adapter into the base before serving.", url: "https://github.com/vllm-project/vllm/issues/34186" });
+    else if (before === false) out.push({ lane: "behavior", severity: "low", kind: "adapter-wrapper-layout", message: `${what} ${where2} applies it (fixed in 0.33.0); earlier versions loaded it and applied none of it.`, url: "https://github.com/vllm-project/vllm/issues/34186" });
+    else out.push({ lane: "behavior", severity: "medium", kind: "adapter-noop-wrapper", message: `${what} vLLM 0.32.0 and earlier load such an adapter without an error and apply none of it; 0.33.0 and later apply it. The engine version is not in this file.`, fix: "Check the vLLM version this is served on, and compare one output with and without the adapter before go-live.", url: "https://github.com/vllm-project/vllm/issues/34186" });
+  } else if (l?.verdict === "missing-wrapper") {
+    out.push({ lane: "behavior", severity: "low", kind: "adapter-wrapper-layout", message: `${l.modules} of this adapter's modules are named without the ${l.wrapper} level that ${a.base} keeps them under. PEFT resolves that through the class it was trained with; a serving engine that matches full paths may apply none of it.`, fix: "Compare one output with and without the adapter on the engine you serve with." });
+  } else if (l?.verdict === "no-match") {
+    out.push({ lane: "behavior", severity: "high", kind: "adapter-no-match", message: `None of this adapter's ${l.modules} target modules exists in ${a.base}. It was trained for a different model, or the base named here is the wrong one.` });
+  } else if (l && l.noMatch > 0 && l.verdict !== "match") {
+    out.push({ lane: "behavior", severity: "medium", kind: "adapter-partial-match", message: `${l.noMatch} of this adapter's ${l.modules} target modules ${l.noMatch === 1 ? "does" : "do"} not exist in ${a.base}.` });
+  }
+  if (a.recordedBase && a.recordedBase.toLowerCase() !== a.base.toLowerCase()) {
+    out.push({ lane: "behavior", severity: "medium", kind: "adapter-base-differs", message: `adapter_config.json says this adapter was trained on ${a.recordedBase}; this file serves it on ${a.base}.`, fix: "Confirm the two are the same weights (a quantized or renamed copy is fine; a different fine-tune is not)." });
+  }
+  out.push(...adapterScalingFindings(a));
+  if (a.baseCommitRecorded === false) {
+    out.push({ lane: "hygiene", severity: "low", kind: "adapter-base-unpinned", message: `The adapter's config names its base (${a.recordedBase ?? a.base}) without a commit, so nothing records which revision it was trained against.`, fix: 'Add "revision": "<base commit>" to adapter_config.json when you export the adapter.' });
+  }
+  return out;
+}
+
+// src/utils/policy/gate.ts
+function pythonGateLaunches(src) {
+  return pythonLaunchesIn(src).map((l) => ({
+    command: [...Object.entries(l.env).map(([k, v]) => `${k}=${v}`), ...l.words].map(quote).join(" "),
+    engine: "vllm",
+    modelId: l.modelId,
+    ...l.revision ? { revision: l.revision } : {},
+    line: l.line,
+    ...l.unresolved.length ? { unresolved: l.unresolved } : {}
+  }));
+}
+var quote = (w) => /[\s"'$`\\]/.test(w) || w === "" ? `'${w.replace(/'/g, `'\\''`)}'` : w;
+function launchesIn(commands) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const exported = {};
+  for (const words of commands) {
+    if ((words[0] === "export" || words[0] === "ENV") && words.length > 1) {
+      const pairs2 = words.slice(1);
+      if (words[0] === "ENV" && pairs2.length === 2 && !pairs2[0].includes("=")) exported[pairs2[0]] = pairs2[1];
+      else for (const w of pairs2) {
+        const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(w);
+        if (m) exported[m[1]] = m[2];
+      }
+      continue;
+    }
+    let start = -1;
+    let engine = "vllm";
+    for (let i = 0; i < words.length - 1; i++) {
+      const w = words[i];
+      const nx = words[i + 1];
+      if ((w === "vllm" || w.endsWith("/vllm")) && nx === "serve") {
+        start = i;
+        engine = "vllm";
+        break;
+      }
+      if ((w === "sglang" || w.endsWith("/sglang")) && nx === "serve") {
+        start = i;
+        engine = "sglang";
+        break;
+      }
+      if (w === "-m" && /^vllm\.entrypoints\.(openai\.)?api_server$/.test(nx)) {
+        start = Math.max(0, i - 1);
+        engine = "vllm";
+        break;
+      }
+      if (w === "-m" && nx === "sglang.launch_server") {
+        start = Math.max(0, i - 1);
+        engine = "sglang";
+        break;
+      }
+    }
+    if (start < 0) continue;
+    const rest = words.slice(start);
+    if (rest.some((w) => /\$\{?[A-Za-z_]|\{\{/.test(w))) continue;
+    const env = { ...exported };
+    for (const w of words.slice(0, start)) {
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(w);
+      if (m) env[m[1]] = m[2];
+    }
+    const envWords = Object.entries(env).map(([k, v]) => `${k}=${v}`);
+    const flag = (names) => {
+      for (let i = 0; i < rest.length; i++) {
+        const eq = /^(--[\w-]+)=(.*)$/.exec(rest[i]);
+        if (eq && names.includes(eq[1])) return eq[2];
+        if (names.includes(rest[i])) return rest[i + 1];
+      }
+      return void 0;
+    };
+    const serveAt = rest.indexOf("serve");
+    const positional = serveAt >= 0 && rest[serveAt + 1] && !rest[serveAt + 1].startsWith("-") ? rest[serveAt + 1] : void 0;
+    const model = positional ?? flag(["--model", "--model-path"]);
+    const command = [...envWords, ...rest].map(quote).join(" ");
+    if (seen.has(command)) continue;
+    seen.add(command);
+    const revision = flag(["--revision"]);
+    out.push({ command, engine, ...model && /^[\w.-]+\/[\w.-]+$/.test(model) ? { modelId: model } : {}, ...revision && !revision.startsWith("-") ? { revision } : {} });
+  }
+  return out;
+}
+var ENGINE_LABEL = { ollama: "Ollama", "tensorrt-llm": "TensorRT-LLM", nim: "NVIDIA NIM", tgi: "Text Generation Inference", "llama.cpp": "llama.cpp" };
+var HUB_REPO = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/;
+var TRTLLM_NOT_SERVE = /* @__PURE__ */ new Set(["disaggregated", "disaggregated_mpi_worker", "embeddings", "mm_embedding_serve", "rerank", "mooncake_master", "mooncake_pool_report"]);
+function launchesNotModelledIn(text2, path = "") {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const add = (l) => {
+    const k = `${l.engine}|${l.command}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(l);
+    }
+  };
+  const short3 = (w) => {
+    const s2 = w.join(" ");
+    return s2.length > 160 ? `${s2.slice(0, 157)}...` : s2;
+  };
+  const base = path.split("/").pop() ?? path;
+  const modelfile = /^Modelfile(?:[.-][\w.-]+)?$/.test(base) || /\.modelfile$/i.test(base);
+  const raw = text2.split(/\r?\n/);
+  const nimModel = /\bNIM_MODEL_(?:NAME|PATH)["']?\s*[=:]\s*["']?hf:\/\/([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)/.exec(text2)?.[1] ?? /-\s+name\s*:\s*["']?NIM_MODEL_(?:NAME|PATH)["']?\s*\n\s*value\s*:\s*["']?hf:\/\/([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)/.exec(text2)?.[1];
+  for (let i = 0; i < raw.length; i++) {
+    if (/^\s*#/.test(raw[i])) continue;
+    const start = i;
+    let line = raw[i].replace(/(^|\s)#.*$/, "");
+    while (/\\\s*$/.test(line) && i + 1 < raw.length) {
+      i++;
+      line = line.replace(/\\\s*$/, " ") + (/^\s*#/.test(raw[i]) ? "" : raw[i].replace(/(^|\s)#.*$/, ""));
+    }
+    const at2 = start + 1;
+    if (modelfile) {
+      const m = /^\s*FROM\s+(\S+)\s*$/i.exec(line);
+      if (m) {
+        const ref = ollamaHubRef(m[1]);
+        add({ engine: "ollama", line: at2, command: line.trim(), ...ref ? { modelId: ref.repo } : {} });
+      }
+      continue;
+    }
+    for (const m of line.matchAll(/\bnvcr\.io\/nim\/[\w./-]+(?::[\w.-]+)?/g)) add({ engine: "nim", line: at2, command: m[0], ...nimModel && /\/(?:llm-nim|model-free-nim)(?::|$)/.test(m[0]) ? { modelId: nimModel } : {} });
+    if (/ghcr\.io\/huggingface\/text-generation-inference/.test(line) && !/text-generation-launcher/.test(text2)) add({ engine: "tgi", line: at2, command: (/ghcr\.io\/huggingface\/text-generation-inference(?::[\w.-]+)?/.exec(line) ?? [""])[0] });
+    for (const words of shellCommands(line)) {
+      for (let k = 0; k < words.length; k++) {
+        const w = words[k];
+        const is = (name) => w === name || w.endsWith(`/${name}`);
+        if (is("ollama") && /^(run|pull|serve|create)$/.test(words[k + 1] ?? "")) {
+          const ref = words[k + 2] ? ollamaHubRef(words[k + 2]) : null;
+          add({ engine: "ollama", line: at2, command: short3(words.slice(k)), ...ref ? { modelId: ref.repo } : {} });
+          break;
+        }
+        if (is("trtllm-serve")) {
+          const rest = words.slice(k + 1);
+          if (rest[0] && TRTLLM_NOT_SERVE.has(rest[0])) break;
+          const pos = (rest[0] === "serve" ? rest[1] : rest[0]) ?? "";
+          add({ engine: "tensorrt-llm", line: at2, command: short3(words.slice(k)), ...HUB_REPO.test(pos) ? { modelId: pos } : {} });
+          break;
+        }
+        if (is("text-generation-launcher")) {
+          const j = words.findIndex((x) => x === "--model-id" || x.startsWith("--model-id="));
+          const id = j < 0 ? "" : words[j].includes("=") ? words[j].split("=")[1] : words[j + 1] ?? "";
+          add({ engine: "tgi", line: at2, command: short3(words.slice(k)), ...HUB_REPO.test(id) ? { modelId: id } : {} });
+          break;
+        }
+        if (is("llama-server")) {
+          const j = words.findIndex((x) => x === "-hf" || x === "--hf-repo");
+          const id = j < 0 ? "" : (words[j + 1] ?? "").split(":")[0];
+          add({ engine: "llama.cpp", line: at2, command: short3(words.slice(k)), ...HUB_REPO.test(id) ? { modelId: id } : {} });
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+function notModelledNotes(launches) {
+  return launches.map((l) => {
+    const where2 = `${l.file}:${l.line}`;
+    const scanned = l.modelId ? ` ${l.modelId} itself was scanned (its pin, upstream changes, and, where it is pinned, the chat template at the pin against main).` : "";
+    const cmd = `\`${l.command.length > 80 ? `${l.command.slice(0, 77)}...` : l.command}\``;
+    switch (l.engine) {
+      case "ollama":
+        return `Whether the Ollama launch ${cmd} (${where2}) fits the GPU, and the prompt Ollama renders: Ollama is not modelled (it runs the GGUF through llama.cpp and renders its own Go template).${scanned}`;
+      case "tensorrt-llm":
+        return `Whether ${cmd} (${where2}) starts and fits: TensorRT-LLM's memory, parallel layout and prompt rendering are not modelled.${scanned}`;
+      case "nim":
+        return `Whether the NIM container ${cmd} (${where2}) starts and fits: NIM's engine selection and memory are not modelled.${l.modelId ? scanned : " The model inside a model-specific NIM image comes from NGC, not the Hub, and is not read."}`;
+      case "tgi":
+        return `Whether the ${ENGINE_LABEL.tgi} launch ${cmd} (${where2}) starts and fits: TGI is not modelled (its repository is archived).${scanned}`;
+      case "llama.cpp":
+        return `Whether ${cmd} (${where2}) starts and fits: the gate does not run llama.cpp launches yet; \`neurarch serve-check --cmd "..."\` checks one by hand.${scanned}`;
+    }
+  });
+}
+function acceleratorsIn(text2) {
+  const sky = /^\s*accelerators\s*:\s*\{?\s*["']?([A-Za-z][\w-]*)["']?\s*:\s*(\d+)/m.exec(text2);
+  if (sky) return { card: sky[1], count: Number(sky[2]) };
+  const k8s = /nvidia\.com\/gpu["']?\s*:\s*["']?(\d+)/.exec(text2);
+  return k8s ? { count: Number(k8s[1]) } : {};
+}
+function gateVerdict(c, opts = {}) {
+  const blocking = [];
+  if (c.scan.high) blocking.push(`${c.scan.high} high scan finding${c.scan.high === 1 ? "" : "s"}`);
+  if (c.serve.block) blocking.push(`${c.serve.block} launch blocker${c.serve.block === 1 ? "" : "s"}`);
+  if (c.evalFailed) blocking.push(`${c.evalFailed} eval${c.evalFailed === 1 ? "" : "s"} failed`);
+  if (blocking.length) return { verdict: "refuse", exit: 1, because: blocking };
+  const toRead = [];
+  if (c.scan.medium) toRead.push(`${c.scan.medium} medium scan finding${c.scan.medium === 1 ? "" : "s"}`);
+  if (c.serve.warn) toRead.push(`${c.serve.warn} launch warning${c.serve.warn === 1 ? "" : "s"}`);
+  if (c.promptDiffers) toRead.push(`${c.promptDiffers} prompt${c.promptDiffers === 1 ? "" : "s"} rendered differently from the reference`);
+  if (c.unread) toRead.push(`${c.unread} check${c.unread === 1 ? "" : "s"} could not be read`);
+  if (toRead.length) return { verdict: "review", exit: opts.strict ? 1 : 0, because: toRead };
+  return { verdict: "admit", exit: 0, because: [] };
+}
+var GATE_RECORD_SCHEMA = "https://www.neurarch.com/schema/gate-record-v1.json";
+var GATE_OVERRIDE_REASON_MAX = 300;
+function overrideReasonError(reason) {
+  const r = (reason ?? "").trim();
+  if (!r) return 'an override needs a reason: --override "<why this goes live anyway>"';
+  if (r.length > GATE_OVERRIDE_REASON_MAX) return `the override reason is ${r.length} characters; keep it to ${GATE_OVERRIDE_REASON_MAX}`;
+  return null;
+}
+function overrideBy(env, gitEmail) {
+  const pick = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
+  return pick(env.GITHUB_ACTOR) ?? pick(env.GITLAB_USER_LOGIN) ?? pick(gitEmail) ?? pick(env.USER) ?? pick(env.USERNAME) ?? null;
+}
+function withOverride(rec, o) {
+  if (rec.verdict === "admit") return rec;
+  return { ...rec, override: { by: o.by, reason: o.reason.trim(), at: o.at } };
+}
+function gateProcessExit(rec) {
+  return rec.override ? 0 : rec.exit;
+}
+function buildGateRecord(input) {
+  const { version, strict, ...rest } = input;
+  const v = gateVerdict(rest.counts, { strict });
+  return { $schema: GATE_RECORD_SCHEMA, tool: { name: "neurarch", version }, ...v, ...rest };
+}
+function gateSubjectFromEnv(env) {
+  if (env.GITHUB_ACTIONS === "true" || env.GITHUB_SHA) {
+    const repo = env.GITHUB_REPOSITORY ?? null;
+    return {
+      repo,
+      commit: env.GITHUB_SHA ?? null,
+      ref: env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || null,
+      by: env.GITHUB_ACTOR ?? null,
+      runUrl: repo && env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL ?? "https://github.com"}/${repo}/actions/runs/${env.GITHUB_RUN_ID}` : null
+    };
+  }
+  if (env.GITLAB_CI === "true") {
+    return { repo: env.CI_PROJECT_PATH ?? null, commit: env.CI_COMMIT_SHA ?? null, ref: env.CI_COMMIT_REF_NAME ?? null, by: env.GITLAB_USER_LOGIN ?? null, runUrl: env.CI_JOB_URL ?? null };
+  }
+  return {};
+}
+function resolveGateSubject(given, env, git) {
+  const ci = gateSubjectFromEnv(env);
+  const pick = (a, b) => a != null && a !== "" ? a : b != null && b !== "" ? b : null;
+  const commit = pick(given.commit, ci.commit) ?? git?.commit?.() ?? null;
+  const ref = pick(given.ref, ci.ref) ?? (given.commit || ci.commit ? null : git?.ref?.() ?? null);
+  return { repo: pick(given.repo, ci.repo), commit, ref, by: pick(given.by, ci.by), runUrl: pick(given.runUrl, ci.runUrl) };
+}
+function gateLedgerRow(rec, subject = {}) {
+  return {
+    kind: "gate",
+    at: rec.at,
+    ran_at: rec.at,
+    tool: rec.tool,
+    subject: { repo: subject.repo ?? null, commit: subject.commit ?? null, ref: subject.ref ?? null, by: subject.by ?? null, run_url: subject.runUrl ?? null },
+    verdict: rec.verdict,
+    exit: rec.exit,
+    because: rec.because,
+    counts: { scan: rec.counts.scan, serve: rec.counts.serve, prompt_differs: rec.counts.promptDiffers, unread: rec.counts.unread, ...rec.counts.evalFailed != null ? { eval_failed: rec.counts.evalFailed } : {} },
+    models: rec.models.map((m) => ({ id: m.id, pinned: m.pinned, resolved_to: m.resolvedTo, adapter_of: m.adapterOf ?? null })),
+    launches: rec.launches.map((l) => ({
+      file: l.file,
+      model: l.model ?? null,
+      engine: l.engine,
+      engine_version: l.engineVersion,
+      engine_version_assumed: !!l.engineVersionAssumed,
+      card: l.card,
+      gpus: l.gpus,
+      rules: l.findings.map((f) => f.rule),
+      ...l.tp !== void 0 ? {
+        revision: l.revision ?? null,
+        tp: l.tp ?? null,
+        pp: l.pp ?? null,
+        max_model_len: l.maxModelLen ?? null,
+        blocked: !!l.blocked,
+        predicted: l.predicted ? { kv_tokens: l.predicted.kvTokens, kv_blocks: l.predicted.kvBlocks, max_concurrency: l.predicted.maxConcurrency } : null
+      } : {}
+    })),
+    prompts: rec.prompts.map((p) => ({ id: p.id, engine: p.engine, verdict: p.verdict, at: p.at ?? null, template_sha256: p.templateSha256 ?? null })),
+    ...rec.evals ? { evals: rec.evals.map((e) => ({ command_sha256: e.commandSha256, exit: e.exit, duration_ms: e.durationMs, output_sha256: e.outputSha256, timed_out: !!e.timedOut })) } : {},
+    not_checked: rec.notChecked,
+    ...rec.override ? { override: { by: rec.override.by, reason: rec.override.reason, at: rec.override.at } } : {}
+  };
+}
+var GATE_BOM_PROPERTIES = {
+  "neurarch:gate:verdict": "admit, review or refuse: the release decision for the change this BOM describes.",
+  "neurarch:gate:because": "One reason the verdict is what it is (repeated).",
+  "neurarch:gate:not_checked": "One thing the gate set out to check and did not, with why (repeated).",
+  "neurarch:gate:launch": "A serving launch that was checked: file, engine and release, card and count (repeated).",
+  "neurarch:gate:template_sha256": "model@revision=sha256 of the chat template the engine will render (repeated).",
+  "neurarch:gate:eval": "A team eval that ran: exit code, sha256 of the command, sha256 of its output (repeated).",
+  "neurarch:gate:override": "Who let the change through although the verdict was not admit, when, and why. The verdict property keeps the gate's own verdict."
+};
+function gateBom(bom, rec) {
+  const p = (name, value) => ({ name, value });
+  const props = [
+    p("neurarch:gate:verdict", rec.verdict),
+    ...rec.because.map((b) => p("neurarch:gate:because", b)),
+    ...rec.notChecked.map((n) => p("neurarch:gate:not_checked", n)),
+    ...rec.launches.map((l) => p("neurarch:gate:launch", `${l.file}: ${l.engineVersion && l.engineVersion.toLowerCase().startsWith(l.engine.toLowerCase()) ? l.engineVersion : `${l.engine}${l.engineVersion ? ` ${l.engineVersion}` : ""}`} on ${l.card ? `${l.gpus ?? 1} x ${l.card}` : "no card"}`)),
+    ...rec.prompts.filter((x) => x.templateSha256).map((x) => p("neurarch:gate:template_sha256", `${x.id}@${x.at ?? "main"}=${x.templateSha256}`)),
+    ...(rec.evals ?? []).map((e) => p("neurarch:gate:eval", `exit ${e.exit ?? "none"}${e.timedOut ? " (timed out)" : ""}; command ${e.commandSha256}; output ${e.outputSha256}`)),
+    ...rec.override ? [p("neurarch:gate:override", `by ${rec.override.by ?? "nobody recorded"} at ${rec.override.at}: ${rec.override.reason}`)] : []
+  ];
+  return { ...bom, metadata: { ...bom.metadata, properties: [...bom.metadata.properties, ...props] } };
+}
+
+// selfhost/ledgerExport.mjs
+var LEDGER_CSV_COLUMNS = ["received_at", "kind", "verdict", "override_by", "override_reason", "repo", "commit", "ref", "by", "run_url", "models", "launches", "because"];
+var LEDGER_EXPORT_CAP = 1e4;
+var DAY = /^\d{4}-\d{2}-\d{2}$/;
+var validDay = (d) => DAY.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00.000Z`)) && (/* @__PURE__ */ new Date(`${d}T00:00:00.000Z`)).toISOString().slice(0, 10) === d;
+function parseLedgerRange({ since, until } = {}) {
+  const s2 = since == null || since === "" ? null : String(since);
+  const u = until == null || until === "" ? null : String(until);
+  if (s2 != null && !validDay(s2)) return { error: `since must be a date as YYYY-MM-DD (got ${s2.slice(0, 40)}).` };
+  if (u != null && !validDay(u)) return { error: `until must be a date as YYYY-MM-DD (got ${u.slice(0, 40)}).` };
+  if (s2 != null && u != null && s2 > u) return { error: `since (${s2}) is after until (${u}).` };
+  const before = u == null ? null : new Date(Date.parse(`${u}T00:00:00.000Z`) + 864e5).toISOString();
+  return { since: s2, until: u, from: s2 == null ? null : `${s2}T00:00:00.000Z`, before };
+}
+var entryOf = (e) => {
+  if (e && typeof e === "object" && e.row && typeof e.row === "object" && !Array.isArray(e.row)) {
+    return { receivedAt: typeof e.received_at === "string" ? e.received_at : typeof e.row.at === "string" ? e.row.at : null, row: e.row };
+  }
+  const row = e && typeof e === "object" ? e : {};
+  return { receivedAt: typeof row.at === "string" ? row.at : null, row };
+};
+function inLedgerRange(entry, range) {
+  const { receivedAt } = entryOf(entry);
+  if (!range || range.from == null && range.before == null) return true;
+  const t = Date.parse(receivedAt ?? "");
+  if (Number.isNaN(t)) return false;
+  if (range.from != null && t < Date.parse(range.from)) return false;
+  if (range.before != null && t >= Date.parse(range.before)) return false;
+  return true;
+}
+var s = (v) => v == null ? "" : String(v);
+var join = (xs) => xs.filter((x) => x != null && x !== "").join("; ");
+function ledgerCsvRecord(entry) {
+  const { receivedAt, row } = entryOf(entry);
+  const kind = s(row.kind ?? entry?.kind);
+  const sub = row.subject && typeof row.subject === "object" ? row.subject : {};
+  const ov = row.override && typeof row.override === "object" ? row.override : null;
+  const out = Object.fromEntries(LEDGER_CSV_COLUMNS.map((c) => [c, ""]));
+  out.received_at = s(receivedAt);
+  out.kind = kind;
+  out.verdict = s(row.verdict ?? row.decision ?? row.result ?? entry?.verdict);
+  out.override_by = s(ov?.by);
+  out.override_reason = s(ov?.reason ?? ov?.how);
+  if (kind === "gate") {
+    out.repo = s(sub.repo);
+    out.commit = s(sub.commit);
+    out.ref = s(sub.ref);
+    out.by = s(sub.by);
+    out.run_url = s(sub.run_url);
+    out.models = join((Array.isArray(row.models) ? row.models : []).map((m) => m?.id ? `${m.id}@${m.pinned ?? "unpinned"}` : null));
+    out.launches = join((Array.isArray(row.launches) ? row.launches : []).map((l) => {
+      if (!l || typeof l !== "object") return null;
+      const engine = l.engine_version ? String(l.engine_version).toLowerCase().startsWith(String(l.engine ?? "").toLowerCase()) ? l.engine_version : `${l.engine ?? ""} ${l.engine_version}` : s(l.engine);
+      return `${l.file ?? ""}: ${engine} on ${l.card ? `${l.gpus ?? 1} x ${l.card}` : "no card"}`.trim();
+    }));
+    out.because = join(Array.isArray(row.because) ? row.because : []);
+  } else if (kind === "submit") {
+    out.models = s(row.model);
+    out.launches = join((Array.isArray(row.requests) ? row.requests : []).map((r) => r?.card ? `${r.count ?? 1} x ${r.card}: ${r.action ?? ""}${r.rule ? ` (${r.rule})` : ""}` : null));
+    out.because = s(row.not_judged);
+  } else if (kind === "admission") {
+    out.models = join((Array.isArray(row.containers) ? row.containers : []).map((c) => c?.model ? `${c.model}@${c.pinned ? c.revision : "unpinned"}` : null));
+    out.launches = row.workload ? `${row.workload.namespace ?? "default"}/${row.workload.kind ?? ""}/${row.workload.name ?? ""}` : "";
+    out.because = join(Array.isArray(row.rules) ? row.rules : []);
+  } else if (kind === "outcome") {
+    out.launches = row.workload ? `${row.workload.namespace ?? "default"}/${row.workload.name ?? ""}` : "";
+    if (row.launch?.model) out.models = s(`${row.launch.model}@${row.launch.pinned ? row.launch.revision : "unpinned"}`);
+    if (row.benchmark) out.because = s(`${row.source ?? row.benchmark.tool}: ${row.benchmark.requests?.successful ?? 0} successful, ${row.benchmark.requests?.errored ?? 0} errored`);
+  }
+  return out;
+}
+function csvCell(v) {
+  let x = s(v);
+  if (/^[=+\-@\t\r]/.test(x)) x = `'${x}`;
+  return /[",\r\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
+}
+function ledgerCsv(entries) {
+  const lines = [LEDGER_CSV_COLUMNS.join(",")];
+  for (const e of entries ?? []) {
+    const r = ledgerCsvRecord(e);
+    lines.push(LEDGER_CSV_COLUMNS.map((c) => csvCell(r[c])).join(","));
+  }
+  return `${lines.join("\r\n")}\r
+`;
+}
+function ledgerExportJson(entries, { since = null, until = null, exportedAt, source = null, truncated = false } = {}) {
+  const rows = (entries ?? []).map((e) => entryOf(e).row);
+  return { exported_at: exportedAt ?? null, source, range: { since, until }, count: rows.length, truncated: !!truncated, rows };
+}
+var oneLine = (x) => s(x).replace(/\s+/g, " ").trim();
+function auditPackReadme(entries, { since = null, until = null, exportedAt, source = null, tool = "neurarch", truncated = false } = {}) {
+  const list = (entries ?? []).map(entryOf);
+  const times = list.map((e) => e.receivedAt).filter(Boolean).sort();
+  const byKind = {};
+  for (const e of list) byKind[e.row.kind ?? "unknown"] = (byKind[e.row.kind ?? "unknown"] ?? 0) + 1;
+  const gates = list.filter((e) => e.row.kind === "gate");
+  const verdicts = ["admit", "review", "refuse"].map((v) => {
+    const runs = gates.filter((g) => g.row.verdict === v);
+    return { v, runs: runs.length, overridden: runs.filter((g) => g.row.override).length };
+  });
+  const overrides = list.filter((e) => e.row.override && typeof e.row.override === "object");
+  const L = [];
+  L.push("# Admission record export", "");
+  L.push(`Range: ${since ?? "the first record"} to ${until ?? "the last record"} (UTC days, both inclusive).`);
+  if (source) L.push(`Source: ${source}.`);
+  L.push(`Exported: ${exportedAt ?? "time not recorded"}, by ${tool}.`);
+  L.push(`Records: ${list.length}${times.length ? `, received from ${times[0]} to ${times[times.length - 1]}` : ""}.`);
+  if (truncated) L.push(`The range held more records than one export returns; this pack has the first ${list.length}. Export a narrower range for the rest.`);
+  L.push("");
+  L.push("This is the record of each release decision as the gate wrote it: who, when, and what was checked. Nothing in it is recomputed here.", "");
+  L.push("## Records by kind", "");
+  if (!list.length) L.push("No records in this range.");
+  for (const [k, n] of Object.entries(byKind).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) L.push(`- ${k}: ${n}`);
+  L.push("", "## Gate runs by verdict", "");
+  L.push("| verdict | runs | of which overridden |", "| --- | --- | --- |");
+  for (const x of verdicts) L.push(`| ${x.v} | ${x.runs} | ${x.overridden} |`);
+  L.push("", "An overridden run keeps the verdict the gate gave it. The override records who let it through anyway and why.", "");
+  L.push("## Overrides", "");
+  if (!overrides.length) L.push("None in this range.");
+  for (const e of overrides) {
+    const r = e.row;
+    const o = r.override;
+    const sub = r.subject ?? {};
+    const where2 = r.kind === "gate" ? `${sub.repo ?? "no repository recorded"}${sub.commit ? `@${String(sub.commit).slice(0, 12)}` : ""}${sub.ref ? ` (${sub.ref})` : ""}` : r.kind === "submit" ? `${r.source ?? "submit"}${r.cluster ? ` ${r.cluster}` : ""}: ${r.model ?? "model not named"}` : r.workload ? `${r.workload.namespace ?? "default"}/${r.workload.name ?? ""}` : r.kind;
+    const verdict = r.verdict ?? r.decision ?? "not recorded";
+    const why = o.reason ? oneLine(o.reason) : o.how ? oneLine(o.how) : "no reason recorded";
+    const because = Array.isArray(r.because) && r.because.length ? ` (${r.because.map(oneLine).join("; ")})` : "";
+    L.push(`- ${o.at ?? e.receivedAt ?? "time not recorded"}: ${r.kind} on ${oneLine(where2)}, verdict ${verdict}${because}. Overridden by ${o.by ? oneLine(o.by) : "nobody recorded"}: ${why}.${sub.run_url ? ` Run: ${sub.run_url}` : ""}`);
+  }
+  L.push("", "## Files", "");
+  L.push("- `records.json`: every record in the range, as stored, with the range and the export time.");
+  L.push(`- \`records.csv\`: one line per record, columns ${LEDGER_CSV_COLUMNS.join(", ")}. For a submit, \`launches\` lists the GPU requests; for an admission or an outcome it names the workload. A cell that starts with = + - or @ is prefixed with a single quote so a spreadsheet shows it as text.`);
+  L.push("- Line format: https://www.neurarch.com/schema/admission-ledger-v1.json", "");
+  return L.join("\n");
+}
+function auditPack(entries, meta = {}) {
+  return {
+    "records.json": `${JSON.stringify(ledgerExportJson(entries, meta), null, 2)}
+`,
+    "records.csv": ledgerCsv(entries),
+    "README.md": auditPackReadme(entries, meta)
+  };
+}
+
+// selfhost/ledgerOutcome.mjs
+var LEDGER_RESULTS = ["started", "completed", "oom", "failed"];
+var BENCHMARK_TOOLS = ["guidellm"];
+var MAX_STR = 253;
+var MAX_RUNS = 50;
+var str = (v, n = MAX_STR) => typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null;
+var num = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+var posInt = (v) => Number.isInteger(v) && v >= 1 ? v : null;
+var count = (v) => Number.isInteger(v) && v >= 0 ? v : 0;
+var round = (v, d = 3) => v == null ? null : Math.round(v * 10 ** d) / 10 ** d;
+var COMMIT = /^[0-9a-f]{40}$/;
+var obj = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
+var pcts = (v) => {
+  const o = obj(v);
+  if (!o) return null;
+  const out = { mean: num(o.mean), p50: num(o.p50), p90: num(o.p90), p95: num(o.p95), p99: num(o.p99) };
+  return Object.values(out).some((x) => x != null) ? out : null;
+};
+function launchOf2(l) {
+  return {
+    model: str(l.model, 200),
+    revision: str(l.revision, 80),
+    pinned: COMMIT.test(String(l.revision ?? "")),
+    engine: str(l.engine, 20),
+    engine_version: str(l.engine_version, 40),
+    tp: posInt(l.tp),
+    pp: posInt(l.pp),
+    dp: posInt(l.dp),
+    max_model_len: posInt(l.max_model_len),
+    dtype: str(l.dtype, 40),
+    quantization: str(l.quantization, 40),
+    kv_cache_dtype: str(l.kv_cache_dtype, 40),
+    gpu_memory_utilization: num(l.gpu_memory_utilization),
+    block_size: posInt(l.block_size),
+    max_num_seqs: posInt(l.max_num_seqs),
+    gpu: str(l.gpu, 40),
+    file: str(l.file, 300)
+  };
+}
+function benchmarkOf(b) {
+  const rq = obj(b.requests) ?? {};
+  return {
+    tool: b.tool,
+    tool_version: str(b.tool_version, 40),
+    report_version: posInt(b.report_version),
+    server_config: str(b.server_config, 200),
+    requests: { successful: count(rq.successful), errored: count(rq.errored), incomplete: count(rq.incomplete) },
+    error_rate: num(b.error_rate),
+    peak_output_tokens_per_second: num(b.peak_output_tokens_per_second),
+    preemptions: num(b.preemptions),
+    kv_cache_usage_max: num(b.kv_cache_usage_max),
+    runs: (Array.isArray(b.runs) ? b.runs.slice(0, MAX_RUNS) : []).filter(obj).map((r) => {
+      const q = obj(r.requests) ?? {};
+      return {
+        strategy: str(r.strategy, 40),
+        rate: num(r.rate),
+        duration_s: num(r.duration_s),
+        requests: { successful: count(q.successful), errored: count(q.errored), incomplete: count(q.incomplete) },
+        requests_per_second: num(r.requests_per_second),
+        output_tokens_per_second: num(r.output_tokens_per_second),
+        ttft_ms: pcts(r.ttft_ms),
+        itl_ms: pcts(r.itl_ms),
+        preemptions: num(r.preemptions),
+        kv_cache_usage_max: num(r.kv_cache_usage_max)
+      };
+    })
+  };
+}
+function outcomeRow(body, at2) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Body must be a JSON object." };
+  const launch = body.launch == null ? null : obj(body.launch);
+  if (body.launch != null && !launch) return { error: "launch must be an object: what the server reported it was running." };
+  const w = body.workload && typeof body.workload === "object" ? body.workload : {};
+  const namespace = str(w.namespace) ?? "default";
+  const name = str(w.name);
+  if (!name && !launch) return { error: "workload.name is required: the name of the Job, Deployment or other object the webhook admitted." };
+  if (launch && !str(launch.model, 200)) return { error: "launch.model is required: the model the server reported it was serving." };
+  const result = str(body.result, 20);
+  if (!LEDGER_RESULTS.includes(result)) return { error: `result must be one of ${LEDGER_RESULTS.join(", ")}.` };
+  const m = body.measured && typeof body.measured === "object" ? body.measured : {};
+  const measured = {
+    peak_gb: num(m.peak_gb),
+    kv_tokens: num(m.kv_tokens),
+    max_concurrency: num(m.max_concurrency),
+    ...launch ? { kv_blocks: num(m.kv_blocks) } : {}
+  };
+  for (const [k, v] of Object.entries(m)) {
+    if (k in measured && v != null && measured[k] == null) return { error: `measured.${k} must be a non-negative number.` };
+  }
+  const weightsDigest = body.weights_digest == null ? null : str(body.weights_digest, 64)?.toLowerCase() ?? "";
+  if (weightsDigest != null && !/^[0-9a-f]{64}$/.test(weightsDigest)) return { error: "weights_digest must be the 64-hex digest `neurarch weights-diff` prints." };
+  let benchmark = null;
+  if (body.benchmark != null) {
+    const b = obj(body.benchmark);
+    if (!b) return { error: "benchmark must be an object." };
+    if (!BENCHMARK_TOOLS.includes(b.tool)) return { error: `benchmark.tool must be one of ${BENCHMARK_TOOLS.join(", ")}.` };
+    if (!launch) return { error: "a benchmark outcome needs launch: what the server reported it was running, so the measurement can be joined to the prediction for that launch." };
+    benchmark = benchmarkOf(b);
+  }
+  return {
+    kind: "outcome",
+    at: at2,
+    workload: name ? { namespace, kind: str(w.kind), name } : null,
+    container: str(body.container),
+    result,
+    measured,
+    weights_digest: weightsDigest,
+    source: str(body.source, 200),
+    ...launch ? { launch: launchOf2(launch) } : {},
+    ...benchmark ? { benchmark } : {}
+  };
+}
+var lc = (v) => typeof v === "string" ? v.toLowerCase() : v;
+var release = (v) => typeof v === "string" ? v.replace(/^[A-Za-z]+ /, "").replace(/^v/, "") : null;
+var short = (rev) => rev ? String(rev).slice(0, 12) : "no revision";
+function benchmarkJoin(rows, outcome) {
+  const L = outcome?.launch;
+  if (!L?.model) return { status: "unjoined", reason: "The outcome names no launch." };
+  if (L.engine !== "vllm") return { status: "unjoined", reason: "The report did not say which engine served it (no vllm_server_info collector), so the server's commit, tp, pp and max-model-len are unknown and no prediction can be matched to it." };
+  if (!L.revision) return { status: "unjoined", reason: `The server reported no revision for ${L.model}: it loaded whatever the default branch pointed to, so which bytes ran cannot be told and no prediction is matched to it.` };
+  if (!L.pinned) return { status: "unjoined", reason: `The server loaded ${L.model} at revision "${L.revision}", a branch or tag, not a commit: it moves, so no prediction is matched to it.` };
+  if (L.tp == null || L.pp == null || L.max_model_len == null) return { status: "unjoined", reason: "The server's configuration did not state tp, pp and max-model-len, so the launch cannot be identified." };
+  const t = Date.parse(outcome.at);
+  const before = (r) => !Number.isFinite(t) || !Number.isFinite(Date.parse(r?.at)) || Date.parse(r.at) <= t;
+  const wantWorkload = outcome.workload?.name ? `${outcome.workload.namespace ?? "default"}/${outcome.workload.name}` : null;
+  const sites = /* @__PURE__ */ new Map();
+  let sameModelCommit = 0;
+  let legacy = 0;
+  const differs = /* @__PURE__ */ new Set();
+  const consider = (site, cand) => {
+    if (cand.model !== L.model || cand.revision !== L.revision) return;
+    sameModelCommit++;
+    if (cand.tp === void 0) {
+      legacy++;
+      return;
+    }
+    if (cand.engine !== "vllm") {
+      differs.add("engine");
+      return;
+    }
+    if (cand.tp !== L.tp) {
+      differs.add("tp");
+      return;
+    }
+    if (cand.pp !== L.pp) {
+      differs.add("pp");
+      return;
+    }
+    if (cand.max_model_len !== L.max_model_len) {
+      differs.add("max-model-len");
+      return;
+    }
+    if (L.engine_version && cand.engine_version && !cand.engine_version_assumed && release(cand.engine_version) !== release(L.engine_version)) {
+      differs.add("engine release");
+      return;
+    }
+    if (L.gpu && cand.card && lc(cand.card) !== lc(L.gpu)) {
+      differs.add("card");
+      return;
+    }
+    sites.set(site, cand);
+  };
+  for (const r of rows ?? []) {
+    if (!before(r)) continue;
+    if (r?.kind === "admission" && !L.file && Array.isArray(r.containers)) {
+      const key = `${r.workload?.namespace ?? "default"}/${r.workload?.name ?? ""}`;
+      if (wantWorkload && key !== wantWorkload) continue;
+      for (const c of r.containers) {
+        if (!c?.pinned || c.not_judged) continue;
+        consider(`admission ${key}${c.container ? ` ${c.container}` : ""}`, {
+          kind: "admission",
+          at: r.at,
+          site: key,
+          container: c.container ?? null,
+          model: c.model,
+          revision: c.revision,
+          engine: c.engine,
+          engine_version: c.engine_version,
+          engine_version_assumed: false,
+          card: c.gpu ?? null,
+          tp: c.tp,
+          pp: c.pp,
+          max_model_len: c.max_model_len,
+          predicted: c.predicted ?? null,
+          predicts_start: r.verdict === "allow" || r.verdict === "warn" ? true : r.verdict === "refuse" ? false : null,
+          verdict: r.verdict
+        });
+      }
+    } else if (r?.kind === "gate" && !wantWorkload && Array.isArray(r.launches)) {
+      for (const l of r.launches) {
+        if (L.file && l?.file !== L.file) continue;
+        const key = `${r.subject?.repo ?? "no repository recorded"}:${l?.file ?? ""}`;
+        consider(`gate ${key}`, {
+          kind: "gate",
+          at: r.at,
+          site: key,
+          container: null,
+          model: l?.model,
+          revision: l?.revision,
+          engine: l?.engine,
+          engine_version: l?.engine_version,
+          engine_version_assumed: !!l?.engine_version_assumed,
+          card: l?.card ?? null,
+          tp: l?.tp,
+          pp: l?.pp,
+          max_model_len: l?.max_model_len,
+          predicted: l?.predicted ?? null,
+          predicts_start: typeof l?.blocked === "boolean" ? !l.blocked : null,
+          verdict: r.verdict
+        });
+      }
+    }
+  }
+  const id = `${L.model}@${short(L.revision)} (tp ${L.tp}, pp ${L.pp}, max-model-len ${L.max_model_len})`;
+  const scope = wantWorkload ? ` for workload ${wantWorkload}` : L.file ? ` in launch file ${L.file}` : "";
+  if (!sites.size) {
+    let reason = `No prediction before this outcome names ${id}${scope}.`;
+    if (sameModelCommit) {
+      const bits = [];
+      if (differs.size) bits.push(`differ in ${[...differs].join(", ")}`);
+      if (legacy) bits.push(`${legacy} were recorded before predictions carried tp, pp and max-model-len`);
+      reason += ` ${sameModelCommit} prediction${sameModelCommit === 1 ? "" : "s"} name the same model and commit but ${bits.join("; ")}, so ${sameModelCommit === 1 ? "it is" : "they are"} a different launch.`;
+    }
+    return { status: "unjoined", reason };
+  }
+  if (sites.size > 1) {
+    const names = [...sites.keys()];
+    return { status: "unjoined", reason: `${sites.size} launches match ${id} exactly (${names.slice(0, 4).join("; ")}${names.length > 4 ? "; ..." : ""}); which one was measured is not guessed. Name it: --workload namespace/name for an admitted workload, or --file <launch file> for a gate run.` };
+  }
+  const to = [...sites.values()][0];
+  const notes = [];
+  const comparisons = [];
+  const pk = to.predicted?.kv_blocks;
+  const mk = outcome.measured?.kv_blocks;
+  if (pk != null && mk != null && pk > 0) {
+    if (to.card && L.gpu) comparisons.push({ quantity: "kv_blocks", predicted: pk, measured: mk, miss: round((mk - pk) / pk) });
+    else notes.push(to.card ? `KV blocks not compared: the report does not name the GPU, and the prediction was for ${to.card}. Pass --gpu ${to.card} if that is the card it ran on.` : "KV blocks not compared: the prediction was made with no card.");
+  }
+  return {
+    status: "joined",
+    to: { kind: to.kind, at: to.at, site: to.site, container: to.container, verdict: to.verdict, predicts_start: to.predicts_start, card: to.card },
+    comparisons,
+    notes
+  };
+}
+
+// src/utils/policy/guidellm.ts
+var GUIDELLM_REPORT_VERSIONS = [2];
+var obj2 = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
+var at = (v, ...path) => path.reduce((o, k) => obj2(o)?.[k], v);
+var num2 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+var int3 = (v) => Number.isInteger(v) && v >= 1 ? v : null;
+var text = (v) => typeof v === "string" && v.trim() && v !== "[REDACTED]" ? v.trim() : null;
+var round2 = (v, d = 3) => v == null ? null : Math.round(v * 10 ** d) / 10 ** d;
+function launchFrom(cfg) {
+  const dp = int3(at(cfg, "parallel_config", "data_parallel_size")) ?? 1;
+  const blocks = int3(at(cfg, "cache_config", "num_gpu_blocks"));
+  return {
+    model: text(at(cfg, "model_config", "model")),
+    revision: text(at(cfg, "model_config", "revision")),
+    tp: int3(at(cfg, "parallel_config", "tensor_parallel_size")) ?? 1,
+    pp: int3(at(cfg, "parallel_config", "pipeline_parallel_size")) ?? 1,
+    dp,
+    max_model_len: int3(at(cfg, "model_config", "max_model_len")),
+    dtype: text(at(cfg, "model_config", "dtype")),
+    quantization: text(at(cfg, "model_config", "quantization")),
+    kv_cache_dtype: text(at(cfg, "cache_config", "cache_dtype")),
+    gpu_memory_utilization: num2(at(cfg, "cache_config", "gpu_memory_utilization")),
+    block_size: int3(at(cfg, "cache_config", "block_size")),
+    max_num_seqs: int3(at(cfg, "scheduler_config", "max_num_seqs")),
+    // vLLM's core client sums num_gpu_blocks over data parallel engines; the prediction is per engine.
+    kv_blocks: blocks != null && blocks % dp === 0 ? blocks / dp : null
+  };
+}
+var IDENTITY = ["model", "revision", "tp", "pp", "dp", "max_model_len", "dtype", "quantization", "kv_cache_dtype", "block_size"];
+var series = (c, group, name) => {
+  const s2 = at(c, group, name);
+  return Array.isArray(s2) ? s2.map(obj2).filter((x) => !!x) : [];
+};
+var maxOf = (xs) => {
+  const v = xs.filter((x) => x != null);
+  return v.length ? Math.max(...v) : null;
+};
+var sumOf = (xs) => {
+  const v = xs.filter((x) => x != null);
+  return v.length ? v.reduce((a, b) => a + b, 0) : null;
+};
+function dist(summary) {
+  const d = obj2(at(summary, "successful"));
+  if (!d) return null;
+  const p = obj2(d.percentiles) ?? {};
+  const out = { mean: round2(num2(d.mean)), p50: round2(num2(p.p50)), p90: round2(num2(p.p90)), p95: round2(num2(p.p95)), p99: round2(num2(p.p99)) };
+  return Object.values(out).some((x) => x != null) ? out : null;
+}
+function guidellmOutcome(report, opts = {}) {
+  const r = obj2(report);
+  const meta = obj2(r?.metadata);
+  if (!r || !meta || !("version" in meta)) return { error: "This is not a GuideLLM benchmark report: it has no metadata.version. Pass the JSON GuideLLM writes with --output-path (benchmarks.json)." };
+  const version = meta.version;
+  if (!GUIDELLM_REPORT_VERSIONS.includes(version)) {
+    return { error: `GuideLLM report schema version ${JSON.stringify(version)} is not one this reader knows (it reads version ${GUIDELLM_REPORT_VERSIONS.join(", ")}). Nothing was recorded: a field read under the wrong schema would be a wrong measurement. Update neurarch, or open an issue with the report's guidellm_version (${text(meta.guidellm_version) ?? "not stated"}).` };
+  }
+  const benches = Array.isArray(r.benchmarks) ? r.benchmarks.map(obj2).filter((b) => !!b) : [];
+  if (!benches.length) return { error: "The report holds no benchmarks: GuideLLM wrote it before any run finished, so there is nothing measured to record." };
+  const notes = [];
+  const servers = [];
+  const errors = /* @__PURE__ */ new Set();
+  let infoCollectors = 0;
+  const runs = benches.map((b) => {
+    const cols = Array.isArray(b.collectors) ? b.collectors.map(obj2).filter((c) => !!c) : [];
+    for (const c of cols.filter((c2) => c2.kind === "vllm_server_info")) {
+      infoCollectors++;
+      const cfg = obj2(c.vllm_config);
+      if (cfg) servers.push(launchFrom(cfg));
+      else errors.add(text(c.error) ?? "no vllm_config");
+    }
+    const prom = cols.filter((c) => c.kind === "prometheus" && !c.error);
+    const m = obj2(b.metrics) ?? {};
+    const totals = obj2(m.request_totals) ?? {};
+    const strategy = obj2(at(b, "config", "strategy")) ?? {};
+    const start = num2(at(b, "scheduler_metrics", "measure_start_time"));
+    const end = num2(at(b, "scheduler_metrics", "measure_end_time"));
+    return {
+      strategy: text(strategy.type_),
+      rate: num2(strategy.rate) ?? num2(strategy.streams) ?? null,
+      duration_s: round2(num2(b.duration) ?? (start != null && end != null && end >= start ? end - start : null)),
+      requests: { successful: num2(totals.successful) ?? 0, errored: num2(totals.errored) ?? 0, incomplete: num2(totals.incomplete) ?? 0 },
+      requests_per_second: round2(num2(at(m, "requests_per_second", "successful", "mean"))),
+      output_tokens_per_second: round2(num2(at(m, "output_tokens_per_second", "successful", "mean"))),
+      ttft_ms: dist(m.time_to_first_token_ms),
+      itl_ms: dist(m.inter_token_latency_ms),
+      preemptions: sumOf(prom.flatMap((c) => series(c, "counters", "vllm:num_preemptions").map((s2) => num2(s2.increase)))),
+      kv_cache_usage_max: round2(maxOf(prom.flatMap((c) => [...series(c, "gauges", "vllm:kv_cache_usage_perc"), ...series(c, "gauges", "vllm:gpu_cache_usage_perc")].map((s2) => num2(at(s2, "summary", "max")))))),
+      // dcgm-exporter reports framebuffer used in MiB.
+      fb_used_mib: maxOf(prom.flatMap((c) => series(c, "gauges", "DCGM_FI_DEV_FB_USED").map((s2) => num2(at(s2, "summary", "max")))))
+    };
+  });
+  let launch = servers[0] ?? null;
+  for (const s2 of servers.slice(1)) {
+    const diff = IDENTITY.filter((k) => s2[k] !== launch[k]);
+    if (diff.length) {
+      return { error: `The report read more than one server configuration and they disagree on ${diff.join(", ")} (${diff.map((k) => `${JSON.stringify(launch[k])} and ${JSON.stringify(s2[k])}`).join("; ")}). One report measured more than one launch, so its numbers cannot be assigned to any one of them. Benchmark each launch with its own report.` };
+    }
+    if (s2.kv_blocks !== launch.kv_blocks) launch = { ...launch, kv_blocks: null };
+  }
+  let serverConfig;
+  if (launch) serverConfig = "read";
+  else if (infoCollectors) {
+    serverConfig = `collector error: ${[...errors].join(", ")}`.slice(0, 200);
+    notes.push(`The vllm_server_info collector ran but read no configuration (${[...errors].join(", ")}), so the launch is known only by the model the client asked for, and this outcome cannot be joined to a prediction.`);
+  } else {
+    serverConfig = "not collected";
+    notes.push("The report has no vllm_server_info collector, so the server's commit, tp, pp and max-model-len are unknown and this outcome cannot be joined to a prediction. Rerun GuideLLM with --collector kind=vllm_server_info,url=http://<server>/server_info.");
+  }
+  const backendModel = text(at(r, "config", "spec", "backend", "model")) ?? text(at(benches[0], "config", "backend", "model"));
+  const model = launch?.model ?? backendModel;
+  if (!model) return { error: "The report names no model: no vllm_server_info configuration and no backend model. Nothing was recorded, because a measurement of an unnamed model joins to nothing." };
+  if (launch && !launch.revision) notes.push(`The server reported no revision for ${model}: it loaded whatever the default branch pointed to, so this outcome is recorded but not joined to a prediction.`);
+  if (launch && launch.kv_blocks == null) notes.push("The server reported no KV block count (or replicas disagreed), so KV capacity is not compared.");
+  const sum2 = (k) => runs.reduce((n, x) => n + x.requests[k], 0);
+  const requests = { successful: sum2("successful"), errored: sum2("errored"), incomplete: sum2("incomplete") };
+  const all = requests.successful + requests.errored + requests.incomplete;
+  if (requests.errored) notes.push(`${requests.errored} request${requests.errored === 1 ? "" : "s"} errored. GuideLLM does not say why: a server out of memory and a client timeout both count.`);
+  const fb = maxOf(runs.map((x) => x.fb_used_mib));
+  const body = {
+    workload: opts.workload?.name ? { namespace: opts.workload.namespace ?? "default", name: opts.workload.name, kind: opts.workload.kind ?? null } : null,
+    // GuideLLM reports requests, not the server's exit: a run with no successful request is the one thing it can call a failure.
+    result: requests.successful > 0 ? "completed" : "failed",
+    measured: { peak_gb: fb == null ? null : round2(fb * 1024 * 1024 / 1e9), kv_tokens: null, max_concurrency: null, kv_blocks: launch?.kv_blocks ?? null },
+    source: `guidellm ${text(meta.guidellm_version) ?? "version not stated"}`,
+    launch: {
+      model,
+      revision: launch?.revision ?? null,
+      engine: launch ? "vllm" : null,
+      engine_version: opts.engineVersion ?? null,
+      tp: launch?.tp ?? null,
+      pp: launch?.pp ?? null,
+      dp: launch?.dp ?? null,
+      max_model_len: launch?.max_model_len ?? null,
+      dtype: launch?.dtype ?? null,
+      quantization: launch?.quantization ?? null,
+      kv_cache_dtype: launch?.kv_cache_dtype ?? null,
+      gpu_memory_utilization: launch?.gpu_memory_utilization ?? null,
+      block_size: launch?.block_size ?? null,
+      max_num_seqs: launch?.max_num_seqs ?? null,
+      gpu: opts.gpu ?? null,
+      file: opts.file ?? null
+    },
+    benchmark: {
+      tool: "guidellm",
+      tool_version: text(meta.guidellm_version),
+      report_version: version,
+      server_config: serverConfig,
+      requests,
+      error_rate: all ? round2(requests.errored / all, 4) : null,
+      peak_output_tokens_per_second: maxOf(runs.map((x) => x.output_tokens_per_second)),
+      preemptions: sumOf(runs.map((x) => x.preemptions)),
+      kv_cache_usage_max: maxOf(runs.map((x) => x.kv_cache_usage_max)),
+      runs: runs.map(({ fb_used_mib: _fb, ...x }) => x)
+    }
+  };
+  return { body, notes };
+}
+
+// selfhost/ledgerLive.mjs
+var NO_REPO = "(no repository recorded)";
+var LIVE_WINDOW_DAYS = 30;
+var entryOf2 = (e) => {
+  if (e && typeof e === "object" && e.row && typeof e.row === "object" && !Array.isArray(e.row)) {
+    return { at: typeof e.received_at === "string" ? e.received_at : typeof e.row.at === "string" ? e.row.at : null, row: e.row };
+  }
+  const row = e && typeof e === "object" ? e : {};
+  return { at: typeof row.at === "string" ? row.at : null, row };
+};
+var str2 = (v) => typeof v === "string" && v.trim() ? v : null;
+var time = (iso) => {
+  const t = Date.parse(iso ?? "");
+  return Number.isNaN(t) ? -Infinity : t;
+};
+var cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+function engineOf(l) {
+  const engine = str2(l.engine);
+  const v = str2(l.engine_version);
+  if (!v || l.engine_version_assumed === true) return engine;
+  if (engine && v.toLowerCase().startsWith(engine.toLowerCase())) return v;
+  return engine ? `${engine} ${v}` : v;
+}
+var newer = (a, b) => b.t !== a.t ? b.t > a.t : b.i > a.i;
+function whatIsLive(rows, { now } = {}) {
+  const nowMs = now == null ? Date.now() : typeof now === "number" ? now : Date.parse(now);
+  const windowStart = nowMs - LIVE_WINDOW_DAYS * 864e5;
+  const live = /* @__PURE__ */ new Map();
+  const notAdmitted = /* @__PURE__ */ new Map();
+  let overrides30 = 0;
+  let refused30 = 0;
+  let gates = 0;
+  (rows ?? []).forEach((e, i) => {
+    const { at: at2, row } = entryOf2(e);
+    if (row.kind !== "gate") return;
+    gates++;
+    const t = time(at2);
+    const ov = row.override && typeof row.override === "object" && !Array.isArray(row.override) ? row.override : null;
+    const recent = t >= windowStart && t <= nowMs;
+    if (recent && ov) overrides30++;
+    if (recent && row.verdict === "refuse" && !ov) refused30++;
+    const let_through = row.verdict === "admit" || !!ov;
+    const sub = row.subject && typeof row.subject === "object" ? row.subject : {};
+    const repo = str2(sub.repo);
+    const launches = (Array.isArray(row.launches) ? row.launches : []).filter((l) => l && typeof l === "object");
+    for (const m of Array.isArray(row.models) ? row.models : []) {
+      const id = m && typeof m === "object" ? str2(m.id) : null;
+      if (!id) continue;
+      const key = `${repo ?? ""}\0${id}`;
+      const cand = { t, i, at: at2, row, m, repo, sub, ov, launches };
+      const map2 = let_through ? live : notAdmitted;
+      const prev = map2.get(key);
+      if (!prev || newer(prev, cand)) map2.set(key, cand);
+    }
+  });
+  const out = [];
+  for (const [key, c] of live) {
+    const { m, row, sub, ov } = c;
+    const named = c.launches.filter((l2) => str2(l2.model) === m.id).sort((a, b) => cmp(String(a.file ?? ""), String(b.file ?? "")));
+    const l = named[0] ?? null;
+    const later = notAdmitted.get(key);
+    out.push({
+      repo: c.repo ?? NO_REPO,
+      repo_recorded: c.repo != null,
+      model: m.id,
+      commit: str2(m.pinned) ?? str2(m.resolved_to),
+      pinned: !!str2(m.pinned),
+      adapter_of: str2(m.adapter_of),
+      repo_commit: str2(sub.commit),
+      ref: str2(sub.ref),
+      engine: l ? engineOf(l) : null,
+      card: l && str2(l.card) ? `${Number.isInteger(l.gpus) && l.gpus > 0 ? l.gpus : 1} x ${l.card}` : null,
+      launch_file: l ? str2(l.file) : null,
+      verdict: row.verdict,
+      override: ov ? { by: str2(ov.by), reason: str2(ov.reason) ?? str2(ov.how), at: str2(ov.at) } : null,
+      by: str2(sub.by),
+      at: c.at,
+      run_url: str2(sub.run_url),
+      later_not_admitted: later && newer(c, later) ? { verdict: later.row.verdict ?? null, at: later.at, run_url: str2(later.sub.run_url) } : null
+    });
+  }
+  out.sort((a, b) => (a.repo_recorded !== b.repo_recorded ? a.repo_recorded ? -1 : 1 : cmp(a.repo, b.repo)) || cmp(a.model, b.model));
+  return {
+    as_of: Number.isNaN(nowMs) ? null : new Date(nowMs).toISOString(),
+    counts: {
+      models_live: out.length,
+      repositories: new Set(out.map((x) => x.repo)).size,
+      overrides_30d: overrides30,
+      refused_30d: refused30,
+      gate_runs: gates
+    },
+    live: out
+  };
+}
+function ledgerViewOf(query) {
+  const q = query ?? {};
+  const one = (v) => Array.isArray(v) ? v[0] : v;
+  const view = one(q.view);
+  if (view == null || view === "") return null;
+  if (String(view).toLowerCase() !== "live") return { error: "view must be live." };
+  for (const k of ["since", "until", "format"]) {
+    if (one(q[k]) != null && one(q[k]) !== "") return { error: `view=live is the latest decision per repository and model; it takes no ${k}. Drop ${k}, or drop view for an export.` };
+  }
+  return "live";
+}
+var short2 = (sha) => sha ? String(sha).slice(0, 12) : "";
+function hubCommitUrl(model, commit) {
+  return model && commit && /^[0-9a-f]{40}$/.test(commit) ? `https://huggingface.co/${model}/commit/${commit}` : null;
+}
+function whatIsLiveText(view) {
+  const c = view.counts;
+  const L = [];
+  L.push(`  What is live  ${c.models_live} model${c.models_live === 1 ? "" : "s"} in ${c.repositories} repositor${c.repositories === 1 ? "y" : "ies"}, ${c.overrides_30d} override${c.overrides_30d === 1 ? "" : "s"} and ${c.refused_30d} refusal${c.refused_30d === 1 ? "" : "s"} in the last ${LIVE_WINDOW_DAYS} days`);
+  if (!view.live.length) {
+    L.push("", c.gate_runs ? "  No gate run in this record let a model through yet." : "  Nothing recorded yet. Record each run with: npx neurarch gate . --ledger https://www.neurarch.com/api/v1/gate (NEURARCH_API_KEY set), or --ledger ledger.jsonl for a local file.");
+    return `${L.join("\n")}
+`;
+  }
+  const head = ["repository", "model", "commit", "verdict", "engine on card", "by", "when"];
+  const cells = view.live.map((x) => [
+    x.repo,
+    x.model,
+    x.commit ? `${short2(x.commit)}${x.pinned ? "" : " (resolved)"}` : "none",
+    x.override ? `${x.verdict}, overridden` : x.verdict,
+    x.engine || x.card ? `${x.engine ?? "engine not named"}${x.card ? ` on ${x.card}` : ""}` : "",
+    x.by ?? "",
+    x.at ? String(x.at).replace("T", " ").slice(0, 16) : ""
+  ]);
+  const w = head.map((h, i) => Math.max(h.length, ...cells.map((r) => r[i].length)));
+  const line = (r) => `  ${r.map((v, i) => v.padEnd(w[i])).join("  ").trimEnd()}`;
+  L.push("", line(head));
+  for (let k = 0; k < cells.length; k++) {
+    L.push(line(cells[k]));
+    const x = view.live[k];
+    if (x.override) L.push(`    overridden by ${x.override.by ?? "nobody recorded"}: ${x.override.reason ?? "no reason recorded"}`);
+    if (x.later_not_admitted) L.push(`    a later run was ${{ refuse: "refused", review: "held for review" }[x.later_not_admitted.verdict] ?? "not admitted"} at ${x.later_not_admitted.at ?? "a time not recorded"} and did not go live`);
+    if (x.run_url) L.push(`    run: ${x.run_url}`);
+  }
+  return `${L.join("\n")}
+`;
+}
+
+// src/utils/policy/plainText.ts
+function stripTags(s2) {
+  let out = s2;
+  for (let i = 0; i < 8; i++) {
+    const next = out.replace(/<[^>]+>/g, "");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+function decodeEntities(s2) {
+  return s2.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+}
+function mdCell(s2) {
+  return s2.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
+// src/utils/policy/engineRecord.ts
+var ENGINE_LABEL2 = { vllm: "vLLM", sglang: "SGLang" };
+var FAMILIES = [
+  ["paligemma", /pali-?gemma/i],
+  ["gemma", /\bgemma|(?<![a-z])t5gemma|embeddinggemma/i],
+  ["qwen", /qwen|\bqwq\b/i],
+  ["llama", /llama(?!\.cpp|[-_ ]?cpp|index)/i],
+  ["deepseek", /deepseek/i],
+  ["glm", /\bglm\b|\bglm-?\d|chatglm|cogvlm|cogagent/i],
+  ["kimi", /\bkimi\b|moonshot/i],
+  ["mistral", /mistral|mixtral|ministral|devstral|magistral|voxtral|pixtral|codestral/i],
+  ["nemotron", /nemotron/i],
+  ["gpt-oss", /gpt-?oss/i],
+  ["phi", /\bphi-?\d|\bphi\b(?=[- ]?(\d|silica|mini|medium|vision))/i],
+  ["granite", /granite/i],
+  ["minicpm", /minicpm/i],
+  ["internvl", /internvl|internlm/i],
+  ["hermes", /hermes/i],
+  ["minimax", /minimax/i],
+  ["ernie", /ernie/i],
+  ["hunyuan", /hunyuan/i],
+  ["llava", /llava/i],
+  ["whisper", /whisper/i],
+  ["cohere", /\bcommand-?[ar]\b|\baya\b|cohere/i],
+  ["smol", /smol(lm|vlm)/i],
+  ["bge", /\bbge\b/i],
+  ["jina", /\bjina/i],
+  ["nomic", /nomic/i]
+];
+function familiesIn(text2) {
+  const out = [];
+  let rest = text2;
+  for (const [name, re] of FAMILIES) {
+    if (!re.test(rest)) continue;
+    out.push(name);
+    if (name === "paligemma") rest = rest.replace(/pali-?gemma/gi, " ");
+  }
+  return out;
+}
+function familyOf(modelId) {
+  const [owner, name] = modelId.includes("/") ? modelId.split("/", 2) : ["", modelId];
+  return familiesIn(name)[0] ?? familiesIn(owner)[0];
+}
+var KIND_RULES = [
+  ["adapter", /\blora\b|\bdora\b|\bpeft\b|\badapters?\b/i],
+  ["tool-calling", /tool[- _]?(call|pars|choice|use)|function[- ]call|\btool parser|reasoning[- _]pars|\bparser\b/i],
+  ["prompt", /chat[- _]?template|\btemplate\b|\brenderer\b|\btokeniz|special tokens?|\bbos\b|\beos\b|system prompt|prompt format/i],
+  ["quantization", /quanti[sz]|\bfp8\b|\bawq\b|\bgptq\b|\bgguf\b|bitsandbytes|\bint[48]\b|nvfp4|\bw4a16\b|\bw8a8\b|\bmxfp/i]
+];
+function classifyEngineChange(text2, section) {
+  if (/breaking|deprecat|before you upgrade/i.test(section)) return "breaking";
+  if (/^security/i.test(section)) return "security";
+  for (const [kind, re] of KIND_RULES) if (re.test(text2)) return kind;
+  for (const [kind, re] of KIND_RULES) if (re.test(section)) return kind;
+  if (/model support|new models/i.test(section) && familiesIn(text2).length) return "model";
+  return null;
+}
+var MAX_TEXT = 240;
+var NUMBER_RANGE = new RegExp(`(\\d)\\s*[${String.fromCharCode(8211)}${String.fromCharCode(8212)}]\\s*(\\d)`, "g");
+var LONG_DASH = new RegExp(`\\s*[${String.fromCharCode(8211)}${String.fromCharCode(8212)}]\\s*`, "g");
+function plain(line) {
+  const s2 = stripTags(line.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")).replace(/[*`]+/g, "").replace(NUMBER_RANGE, "$1 to $2").replace(LONG_DASH, ", ").replace(/\s+/g, " ").replace(/^[\s:,;.]+|[\s:,;]+$/g, "").trim();
+  return s2.length > MAX_TEXT ? `${s2.slice(0, MAX_TEXT - 3).replace(/\s+\S*$/, "")}...` : s2;
+}
+function releaseVersion(tag, name, body) {
+  const heading = /^#\s+(?:vLLM\s+)?v?(\d+\.\d+\.\d+)\s*$/m.exec(body ?? "")?.[1];
+  const titled = /v?(\d+\.\d+\.\d+)(?!\w)/.exec(name ?? "")?.[1];
+  return heading ?? titled ?? /v?(\d+\.\d+\.\d+)/.exec(tag)?.[1];
+}
+var prsIn = (s2) => [...new Set([...s2.matchAll(/#(\d{3,6})\b/g)].map((m) => Number(m[1])))];
+function splitClauses(text2) {
+  const parts = [];
+  let depth = 0;
+  let cur = "";
+  const refEnded = () => /\(#[^()]*\)$/.test(cur.trimEnd()) || /#\d{3,6}$/.test(cur.trimEnd());
+  for (let i = 0; i < text2.length; i++) {
+    const ch = text2[i];
+    if (ch === "(") depth++;
+    if (ch === ")") depth = Math.max(0, depth - 1);
+    if (depth === 0 && (ch === ";" || ch === "," && refEnded())) {
+      parts.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+    if (depth === 0 && refEnded() && /^\s+and\s+/.test(text2.slice(i + 1))) {
+      parts.push(cur);
+      cur = "";
+      i += /^\s+and/.exec(text2.slice(i + 1))[0].length;
+    }
+  }
+  if (cur.trim()) parts.push(cur);
+  const out = [];
+  let carry2 = "";
+  for (const p of parts) {
+    const piece = `${carry2}${p}`;
+    if (prsIn(p).length) {
+      out.push(piece.trim());
+      carry2 = "";
+    } else carry2 = `${piece.trim()}; `;
+  }
+  if (carry2.trim()) {
+    if (out.length) out[out.length - 1] += `; ${carry2.replace(/;\s*$/, "").trim()}`;
+    else out.push(carry2.replace(/;\s*$/, "").trim());
+  }
+  return out.filter(Boolean);
+}
+var SKIP_SECTION = /^(release artifacts|python wheels|docker images|other artifacts|install|new contributors|contributors|dependencies|build|documentation|tl;dr|full changelog)\b/i;
+var SUMMARY_TOP = /^(highlights|tl;dr)\b/i;
+function parseEngineRelease(r) {
+  const version = releaseVersion(r.tag, r.name, r.body);
+  if (!version) return null;
+  const drafts = [];
+  const lines = (r.body ?? "").split(/\r?\n/);
+  let top2 = "";
+  let section = "";
+  let depth = 0;
+  let parent = "";
+  const add = (label, body) => {
+    for (const piece of splitClauses(body)) {
+      const clause = piece.replace(/^\s*and\s+/i, "");
+      const text2 = plain(label ? `${label}: ${clause}` : clause);
+      if (!text2) continue;
+      const kind = classifyEngineChange(`${label} ${clause}`, section);
+      if (!kind) continue;
+      const prs = prsIn(clause);
+      if (!prs.length && kind !== "breaking" && kind !== "security") continue;
+      const families = familiesIn(clause);
+      drafts.push({ version, date: r.date, section, kind, text: text2, prs, families: families.length ? families : familiesIn(label), top: top2, depth });
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const h = /^(#{1,4})\s+(.+?)\s*$/.exec(raw);
+    if (h) {
+      const title = plain(h[2]);
+      if (h[1].length <= 2) {
+        top2 = title;
+        depth = 2;
+      } else depth = h[1].length;
+      section = title;
+      parent = "";
+      continue;
+    }
+    const sum2 = /<summary>(.*?)<\/summary>/i.exec(raw);
+    if (sum2) {
+      section = plain(sum2[1]);
+      depth = 3;
+      parent = "";
+      if (SKIP_SECTION.test(top2) && /full changelog/i.test(top2)) top2 = "Changelog";
+      continue;
+    }
+    if (SKIP_SECTION.test(section) || SKIP_SECTION.test(top2) && section === top2) continue;
+    const bold = /^\*\*([^*]+?):?\*\*:?\s*$/.exec(raw.trim());
+    if (bold && !/^\s*[*-]\s/.test(raw)) {
+      section = plain(bold[1]);
+      depth = Math.max(depth, 3);
+      parent = "";
+      continue;
+    }
+    if (/^\s*\|/.test(raw)) {
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(raw) || /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] ?? "")) continue;
+      const cells = raw.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const refs = cells.filter((c) => /^(#\d+[,\s]*)+$/.test(c)).join(" ");
+      const words = cells.filter((c) => c && !/^(#\d+[,\s]*)+$/.test(c) && !new RegExp(`^[${String.fromCharCode(8212)}-]$`).test(c));
+      if (!words.length) continue;
+      const said = words.join(": ");
+      const kind = classifyEngineChange(said, section);
+      if (kind) drafts.push({ version, date: r.date, section, kind, text: plain(said), prs: prsIn(refs), families: familiesIn(said), top: top2, depth });
+      continue;
+    }
+    const b = /^(\s*)[*-]\s+(.+)$/.exec(raw);
+    if (!b || !section) continue;
+    const nested = b[1].length > 0;
+    const lab = /^\*\*(.+?)\*\*:?\s*(.*)$/.exec(b[2]);
+    if (!nested) {
+      if (lab) {
+        parent = plain(lab[1]);
+        if (lab[2].trim()) add(parent, lab[2]);
+      } else {
+        parent = /:\s*$/.test(b[2]) ? plain(b[2]) : "";
+        add("", b[2]);
+      }
+    } else if (lab && lab[2].trim()) add(parent ? `${parent}, ${plain(lab[1])}` : plain(lab[1]), lab[2]);
+    else add(parent, lab ? lab[1] : b[2]);
+  }
+  const hasTopics = drafts.some((d) => !SUMMARY_TOP.test(d.top));
+  const isSummary = (d) => SUMMARY_TOP.test(d.top) && (hasTopics || d.depth === 2) && d.kind !== "breaking";
+  const rows = [];
+  const claimed = /* @__PURE__ */ new Set();
+  const texts = /* @__PURE__ */ new Set();
+  const keep = (d) => {
+    if (d.prs.length ? d.prs.every((p) => claimed.has(p)) : texts.has(d.text)) return;
+    d.prs.forEach((p) => claimed.add(p));
+    texts.add(d.text);
+    rows.push({ version: d.version, date: d.date, section: d.section, kind: d.kind, text: d.text, prs: d.prs, families: d.families });
+  };
+  drafts.filter((d) => !isSummary(d)).forEach(keep);
+  drafts.filter(isSummary).forEach(keep);
+  return { version, rows };
+}
+function cmp2(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+}
+var norm2 = (v) => {
+  const m = /^v?(\d+)\.(\d+)(?:\.(\d+))?/.exec(v);
+  return m ? `${m[1]}.${m[2]}.${m[3] ?? 0}` : void 0;
+};
+function engineChangesSince(record, version, modelId, opts = {}) {
+  const v = version ? norm2(version) : void 0;
+  if (!v || !record.releases.length) return null;
+  const newer2 = record.releases.filter((r) => cmp2(r.version, v) > 0);
+  if (!newer2.length) return null;
+  const latest = record.releases.map((r) => r.version).sort(cmp2).pop();
+  const family = familyOf(modelId);
+  const later = record.rows.filter((r) => cmp2(r.version, v) > 0);
+  const rows = family ? later.filter((r) => r.families.includes(family)).sort((a, b) => cmp2(b.version, a.version)) : [];
+  const adapterRows = opts.adapter ? later.filter((r) => r.kind === "adapter" && !r.families.length).length : 0;
+  const breaking = later.filter((r) => r.kind === "breaking" && !(family && r.families.includes(family))).sort((a, b) => cmp2(b.version, a.version));
+  const byKind = {};
+  for (const r of rows) byKind[r.kind] = (byKind[r.kind] ?? 0) + 1;
+  return { engine: record.engine ?? "vllm", version: v, latest, behind: newer2.length, family, rows, adapterRows, breaking, byKind };
+}
+var KIND_ORDER = ["tool-calling", "prompt", "adapter", "quantization", "security", "breaking", "model"];
+var KIND_WORD = {
+  adapter: "adapter loading",
+  "tool-calling": "tool calling",
+  prompt: "prompt rendering",
+  quantization: "quantization",
+  breaking: "breaking change",
+  security: "security",
+  model: "model support"
+};
+var FAMILY_NAME = { qwen: "Qwen", llama: "Llama", gemma: "Gemma", deepseek: "DeepSeek", glm: "GLM", kimi: "Kimi", mistral: "Mistral", nemotron: "Nemotron", "gpt-oss": "gpt-oss", phi: "Phi", granite: "Granite", minicpm: "MiniCPM", internvl: "InternVL", hermes: "Hermes", minimax: "MiniMax", ernie: "ERNIE", hunyuan: "Hunyuan", llava: "LLaVA", whisper: "Whisper", cohere: "Cohere", smol: "Smol", bge: "BGE", jina: "Jina", nomic: "Nomic", paligemma: "PaliGemma" };
+var ENGINE_RECORD_URL = "https://www.neurarch.com/engine-changes/vllm.json";
+function assessEngine(since) {
+  if (!since) return [];
+  const { rows, adapterRows, breaking } = since;
+  if (!rows.length && !adapterRows && !breaking.length) return [];
+  const fam = since.family ? FAMILY_NAME[since.family] ?? since.family : "";
+  const rank = (k) => KIND_ORDER.indexOf(k);
+  const kinds = Object.entries(since.byKind).sort((a, b) => rank(a[0]) - rank(b[0])).map(([k, n]) => `${n} ${KIND_WORD[k]}`).join(", ");
+  const lead = [...rows].sort((a, b) => rank(a.kind) - rank(b.kind) || cmp2(b.version, a.version))[0];
+  const parts = [];
+  if (rows.length) parts.push(`${rows.length} change${rows.length === 1 ? "" : "s"} that name${rows.length === 1 ? "s" : ""} ${fam} (${kinds})`);
+  if (adapterRows) parts.push(`${adapterRows} LoRA change${adapterRows === 1 ? "" : "s"} that name no model`);
+  if (breaking.length) parts.push(`${breaking.length} breaking change${breaking.length === 1 ? "" : "s"} or removal${breaking.length === 1 ? "" : "s"}`);
+  const said = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
+  const quote2 = (r) => `${r.text}${r.prs.length && !r.text.includes(`#${r.prs[0]}`) ? ` (#${r.prs[0]})` : ""}`;
+  const examples = [lead ? `For ${fam}, in ${lead.version}: ${quote2(lead)}.` : "", breaking[0] ? `Newest removal, in ${breaking[0].version}: ${quote2(breaking[0])}.` : ""].filter(Boolean).join(" ");
+  return [{
+    lane: "behavior",
+    severity: "low",
+    kind: "engine-changes-since",
+    message: `Served by ${ENGINE_LABEL2[since.engine] ?? since.engine} ${since.version}, ${since.behind} release${since.behind === 1 ? "" : "s"} behind ${since.latest}. Later release notes record ${said}. ${examples}`.replace(/\.\.+/g, ".").replace(/\s+$/, ""),
+    fix: "Read these before moving the engine, and compare one output on the old and the new engine before go-live. The release notes say what changed, not whether it changes your outputs.",
+    url: ENGINE_RECORD_URL
+  }];
+}
+
 // src/utils/policy/report.ts
 var word = (j) => j.effective === "block" ? "block" : j.effective === "warn" ? "warn " : j.effective === "info" ? "info " : "off  ";
 function renderPolicyText(ev, opts) {
@@ -7898,61 +10214,1044 @@ function renderPolicyText(ev, opts) {
   lines.push(`    ${c.gating ? `${c.gating} blocking` : "nothing blocks"}${c.waived ? `, ${c.waived} waived` : ""}${c.existing ? `, ${c.existing} in baseline` : ""}${c.off ? `, ${c.off} off` : ""}${hidden ? ` (${hidden} not shown; --all to show)` : ""}: exit ${ev.exitCode}`);
   return lines.join("\n") + "\n";
 }
+
+// src/utils/policy/modelScan.ts
+var PICKLE = /\.(bin|pt|pth|pkl|ckpt)$/i;
+function remoteCodeOf(info, self) {
+  const refs = [];
+  const take = (v) => {
+    if (typeof v === "string") refs.push(v);
+    else if (Array.isArray(v)) v.forEach(take);
+    else if (v && typeof v === "object") Object.values(v).forEach(take);
+  };
+  take(info?.config?.auto_map);
+  take(info?.config?.tokenizer_config?.auto_map);
+  const crossRepo = [...new Set(refs.filter((r) => r.includes("--")).map((r) => r.split("--")[0]))].filter((r) => r !== self).sort();
+  return { declared: refs.length > 0, crossRepo };
+}
+function codeFiles(info) {
+  const out = {};
+  for (const s2 of info?.siblings ?? []) if (s2.rfilename.endsWith(".py")) out[s2.rfilename] = s2.blobId ?? "";
+  return out;
+}
+function codeChanged(before, after) {
+  const a = codeFiles(before);
+  const b = codeFiles(after);
+  return [.../* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => a[f] !== b[f]).sort();
+}
+var WEIGHT_FILE = /\.(safetensors|bin|pt|pth|gguf|h5|msgpack|onnx|ckpt)$/i;
+var TOKENIZER_FILE = /(^|\/)(tokenizer\.json|tokenizer_config\.json|special_tokens_map\.json|vocab\.json|vocab\.txt|merges\.txt|added_tokens\.json|[\w.-]*\.model|chat_template\.(jinja|json))$/i;
+var CONFIG_FILE = /(^|\/)(config|generation_config|preprocessor_config|processor_config)\.json$/i;
+var LICENCE_FILE = /(^|\/)(LICEN[CS]E|NOTICE|USE_POLICY)(\.\w+)?$/i;
+function fileClass(path) {
+  if (WEIGHT_FILE.test(path) && !/training_args|optimizer/.test(path)) return "weights";
+  if (TOKENIZER_FILE.test(path)) return "tokenizer";
+  if (CONFIG_FILE.test(path)) return "config";
+  if (/\.py$/i.test(path)) return "code";
+  if (LICENCE_FILE.test(path)) return "licence";
+  return "other";
+}
+function filesDiffer(before, after) {
+  if (!before?.siblings?.length || !after?.siblings?.length) return null;
+  const key = (x) => x.lfs?.sha256 ?? x.blobId;
+  const a = new Map(before.siblings.map((x) => [x.rfilename, key(x)]));
+  const b = new Map(after.siblings.map((x) => [x.rfilename, key(x)]));
+  if (![...a.values()].some(Boolean) || ![...b.values()].some(Boolean)) return null;
+  const changed = [...a.keys()].filter((f) => b.has(f) && a.get(f) && b.get(f) && a.get(f) !== b.get(f)).sort();
+  const added = [...b.keys()].filter((f) => !a.has(f)).sort();
+  const removed = [...a.keys()].filter((f) => !b.has(f)).sort();
+  return { changed, added, removed };
+}
+function weightFormat(info) {
+  const names = (info?.siblings ?? []).map((s2) => s2.rfilename);
+  if (names.some((n) => n.endsWith(".safetensors") || n.endsWith(".gguf"))) return "safetensors";
+  if (names.some((n) => PICKLE.test(n) && !n.includes("optimizer") && !n.includes("training_args"))) return "pickle-only";
+  return "none";
+}
+function recordedSince(changes, id, pinnedSha, pinnedDate) {
+  const mine = changes.filter((c) => c.id === id).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  if (!pinnedSha) return mine;
+  const short3 = pinnedSha.toLowerCase();
+  const hit2 = (s2) => !!s2 && s2.toLowerCase().startsWith(short3);
+  const at2 = mine.findIndex((c) => hit2(c.toSha));
+  if (at2 >= 0) return mine.slice(at2 + 1);
+  const from = mine.findIndex((c) => hit2(c.fromSha));
+  if (from >= 0) return mine.slice(from);
+  if (pinnedDate) return mine.filter((c) => c.date > pinnedDate);
+  return null;
+}
+var TRIGGER_KINDS = /* @__PURE__ */ new Set(["conditional-literal", "outside-safe-subset"]);
+var ATTN_FIELDS = ["_attn_implementation_internal", "_attn_implementation", "attn_implementation"];
+var HUB_REPO2 = /^[A-Za-z0-9][\w.-]*\/[\w.-]+(?::[\w.-]+)?$/;
+function attnRepoRefs(cfg) {
+  const out = [];
+  const visit3 = (o, prefix, depth) => {
+    if (!o || typeof o !== "object" || Array.isArray(o)) return;
+    for (const [k, v] of Object.entries(o)) {
+      if (ATTN_FIELDS.includes(k) && typeof v === "string" && HUB_REPO2.test(v)) out.push([prefix + k, v]);
+      else if (depth < 1 && v && typeof v === "object") visit3(v, `${prefix}${k}.`, depth + 1);
+    }
+  };
+  visit3(cfg, "", 0);
+  return out;
+}
+var CODE_MAP_FILES = ["tokenizer_config.json", "processor_config.json", "preprocessor_config.json"];
+function codeMapFilesToRead(info) {
+  if (!info || remoteCodeOf(info).declared) return [];
+  const files = (info.siblings ?? []).map((x) => x.rfilename);
+  if (!files.some((f) => /^[^/]+\.py$/.test(f))) return [];
+  return CODE_MAP_FILES.filter((f) => files.includes(f));
+}
+function withCodeMaps(info, read) {
+  const maps = read.map((j) => j && typeof j === "object" ? j.auto_map : void 0).filter((m) => m != null);
+  if (!maps.length) return info;
+  return { ...info, config: { ...info.config ?? {}, tokenizer_config: { ...info.config?.tokenizer_config ?? {}, auto_map: maps } } };
+}
+var changeUrl = (c) => c.commit;
+function assessRef(r) {
+  const out = [];
+  const main = r.atMain ?? null;
+  const pin = r.pinned ? r.atPin ?? null : main;
+  const declared = remoteCodeOf(main ?? pin, r.id);
+  const code = r.remoteCodeRuns === false ? { declared: false, crossRepo: [] } : declared;
+  const moved = !!(r.pinned && main?.sha && !main.sha.toLowerCase().startsWith(r.pinned.toLowerCase()));
+  const pinAbsent = !!(r.pinned && !r.atPin && main);
+  if (pinAbsent && r.pinRead === "missing") {
+    out.push({ lane: "hygiene", severity: "high", kind: "pin-not-found", message: `The Hub has no revision ${r.pinned} in ${r.id} (it answers 404 for it, and answers for main): a load or a launch pinned to it fails before it starts. A typo, or a commit removed from the history.`, fix: main?.sha ? `Pin a commit the repository has; main points at ${main.sha}.` : "Pin a 40-character commit the repository has.", url: `https://huggingface.co/${r.id}/commits/main` });
+  } else if (pinAbsent && r.pinRead === "unread") {
+    out.push({ lane: "hygiene", severity: "low", kind: "unreadable", message: `The Hub did not answer for the pinned revision ${(r.pinned ?? "").slice(0, 12)} (rate limiting or unreachable), so nothing at the pin was checked.` });
+  }
+  if (code.declared && !r.pinned) {
+    out.push({ lane: "security", severity: "high", kind: "remote-code-unpinned", message: `Loads Python from the model repository (auto_map) and is not pinned: with trust_remote_code, whatever ${r.id} has on main runs in your process.`, fix: `Pin revision= to a commit you have read${code.crossRepo.length ? `, and code_revision= for ${code.crossRepo.join(", ")}` : ""}.` });
+  }
+  if (code.crossRepo.length && r.codeRevision !== true) {
+    out.push({ lane: "security", severity: r.pinned ? "high" : "medium", kind: "remote-code-cross-repo", message: `Its auto_map imports code from ${code.crossRepo.join(", ")}. Loaded with trust_remote_code=True, transformers pins that code only with code_revision=; revision= alone pins ${r.id} and still loads the other repository's main.`, fix: `Pass code_revision=<commit of ${code.crossRepo[0]}>, or vendor the module.`, url: "https://github.com/huggingface/transformers/blob/v4.57.1/src/transformers/dynamic_module_utils.py#L595-L602" });
+  }
+  if (moved && r.atPin && main) {
+    const files = codeChanged(r.atPin, main);
+    if (files.length) out.push({ lane: "security", severity: "high", kind: "remote-code-changed", message: `Python in the repository changed since your pin: ${files.join(", ")}. Moving the pin runs different code.`, fix: `Read the diff before moving the pin: https://huggingface.co/${r.id}/compare (or git diff ${r.pinned.slice(0, 12)} main in a clone).` });
+  }
+  const fmtNow = weightFormat(main ?? pin);
+  if (fmtNow === "pickle-only") {
+    const was = r.pinned && r.atPin ? weightFormat(r.atPin) : null;
+    out.push({ lane: "security", severity: was === "safetensors" ? "high" : "medium", kind: was === "safetensors" ? "weights-to-pickle" : "weights-pickle-only", message: was === "safetensors" ? "Weights moved from safetensors to a pickle format (.bin/.pt) since your pin; loading pickle can execute code." : "Weights are only in a pickle format (.bin/.pt); loading pickle can execute code (torch.load weights_only was bypassed in CVE-2025-32434, fixed in torch 2.6.0).", fix: "Prefer a safetensors revision, or load with torch>=2.6 and weights_only=True." });
+  }
+  const attnNow = attnRepoRefs(r.rawConfigMain ?? (r.pinned ? r.rawConfigPin : null));
+  const attnPin = new Set(attnRepoRefs(r.rawConfigPin).map(([k, v]) => `${k}=${v}`));
+  for (const [field, repo] of attnNow) {
+    const added = r.pinned && r.rawConfigPin && !attnPin.has(`${field}=${repo}`);
+    out.push({ lane: "security", severity: "high", kind: "config-remote-attention", message: `config.json${added ? " gained" : " sets"} ${field} = "${repo}"${added ? " since your pin" : ""}: a Hub repository named as the attention implementation. transformers before 5.3.0 downloads and runs that repository's code on load, with trust_remote_code=False (CVE-2026-4372).`, fix: "Use transformers >= 5.3.0, and read why a model config names another repository before loading it.", url: "https://github.com/advisories/GHSA-29pf-2h5f-8g72" });
+  }
+  const pinDate = r.pinned ? r.atPin?.lastModified : void 0;
+  for (const l of r.securityRecorded ?? []) {
+    if (l.lane !== "security" || l.id !== r.id) continue;
+    if (r.pinned && (!pinDate || l.date <= pinDate)) continue;
+    if (l.kind === "remote-code-config" && attnNow.length) continue;
+    if (l.kind === "remote-code" && r.pinned && moved) continue;
+    const held = l.kind === "remote-code-repo" && r.codeRevision === true;
+    out.push({ lane: "security", severity: held ? "low" : l.kind === "remote-code-config" || l.kind === "remote-code-repo" && r.pinned ? "high" : "medium", kind: `recorded-${l.kind}`, message: `${l.date.slice(0, 10)}: ${l.sentence}${held ? " Your code_revision holds the code you pinned." : ""}`, ...l.commit ? { url: l.commit } : {} });
+  }
+  const since = recordedSince(r.recorded ?? [], r.id, r.pinned, r.atPin?.lastModified);
+  const relevant = (since ?? []).filter((c) => !c.formatOnly);
+  const triggers = relevant.flatMap((c) => (c.safety ?? []).filter((s2) => TRIGGER_KINDS.has(s2.kind)).map(() => c));
+  for (const c of [...new Set(triggers)]) {
+    out.push({ lane: "security", severity: "medium", kind: "template-trigger-branch", message: `${c.date.slice(0, 10)}: the chat template gained a branch on a literal string, the shape published template backdoors use. Not evidence of one; read it. ${c.sentence}`, url: changeUrl(c) });
+  }
+  if (!r.pinned) {
+    out.push({ lane: "hygiene", severity: "medium", kind: "unpinned", message: `Not pinned to a commit: every run loads whatever ${r.id} has on main that day.`, fix: main?.sha ? `revision="${main.sha}"` : "Pin revision= to a 40-character commit." });
+  }
+  if (r.templateVerdict === "different") {
+    out.push({ lane: "behavior", severity: "high", kind: "template-render-changed", message: "The chat template at main renders a different prompt than at your pin (system, multi-turn or tool-call conversation).", fix: `npx neurarch template-check ${r.id} --from ${r.pinned?.slice(0, 12)}` });
+  }
+  if (moved && r.atPin && main) {
+    const d = filesDiffer(r.atPin, main);
+    if (d) {
+      const list = (fs) => fs.slice(0, 4).join(", ") + (fs.length > 4 ? ` +${fs.length - 4}` : "");
+      const of = (cls, fs) => fs.filter((f) => fileClass(f) === cls);
+      const weights = [...of("weights", d.changed), ...of("weights", d.removed)];
+      const tok = [...of("tokenizer", d.changed), ...of("tokenizer", d.added), ...of("tokenizer", d.removed)];
+      const cfg = of("config", d.changed);
+      const lic = [...of("licence", d.changed), ...of("licence", d.added)];
+      if (weights.length) out.push({ lane: "behavior", severity: "high", kind: "weights-changed", message: `Weight files differ between your pin and main: ${list(weights)}. Moving the pin loads different weights under the same name.`, fix: "Re-run your evaluation at the new commit before moving the pin." });
+      if (tok.length || cfg.length) out.push({ lane: "behavior", severity: "medium", kind: "files-changed", message: `Changed since your pin: ${list([...tok, ...cfg])}.${r.templateVerdict === "same" ? " The chat template still renders the same prompt on the fixed conversations." : ""}` });
+      if (lic.length) out.push({ lane: "hygiene", severity: "medium", kind: "licence-file-changed", message: `The licence text changed since your pin (${list(lic)}). Read it before moving the pin.` });
+      const model = [...d.changed, ...d.added, ...d.removed].filter((f) => fileClass(f) !== "other");
+      if (!model.length) {
+        const rest = [...d.changed, ...d.added, ...d.removed];
+        out.push({ lane: "hygiene", severity: "low", kind: "pin-behind-docs-only", message: `main has moved since your pin, and no model file differs${rest.length ? ` (only ${list(rest)})` : ""}. Moving the pin loads the same weights, tokenizer, config and code.` });
+      }
+    }
+  }
+  for (const c of relevant) {
+    const eos = c.consequence?.eos != null;
+    const render = c.templateRender?.verdict === "rendering-changed";
+    const sev = eos || render ? "high" : c.classes.some((k) => k === "structural" || k === "tokenizer" || k === "generation-defaults" || k === "template") ? "medium" : "low";
+    if (r.pinned) out.push({ lane: "behavior", severity: sev, kind: `upstream-${c.classes[0] ?? "change"}`, message: c.sentence, url: changeUrl(c) });
+  }
+  if (!r.pinned && relevant.length) {
+    const last = relevant[relevant.length - 1];
+    out.push({ lane: "behavior", severity: "low", kind: "upstream-history", message: `${relevant.length} recorded upstream change${relevant.length === 1 ? "" : "s"} to ${r.id}; the latest, ${last.date.slice(0, 10)}: ${last.sentence}`, url: `https://www.neurarch.com/changes/` });
+  }
+  if (r.pinned && !moved && main?.sha) {
+    out.push({ lane: "hygiene", severity: "low", kind: "pin-current", message: "Pinned at the commit main points at now." });
+  }
+  if (r.pinned && since === null && r.tracked && !(pinAbsent && r.pinRead)) {
+    out.push({ lane: "behavior", severity: "low", kind: "pin-not-located", message: "The pinned commit is not in the recorded history and its date could not be read, so recorded changes since it are not listed." });
+  }
+  const rank = { security: 0, behavior: 1, hygiene: 2 };
+  const sevRank = { high: 0, medium: 1, low: 2 };
+  return out.sort((a, b) => rank[a.lane] - rank[b.lane] || sevRank[a.severity] - sevRank[b.severity]);
+}
+var scanExitCode = (all) => all.some((fs) => fs.some((f) => f.severity === "high")) ? 1 : 0;
+function matchParen(src, open) {
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    const c = src[i];
+    if (c === "#") {
+      while (i < src.length && src[i] !== "\n") i++;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const triple = src.startsWith(c.repeat(3), i);
+      const d = triple ? c.repeat(3) : c;
+      i += d.length;
+      while (i < src.length && !src.startsWith(d, i)) {
+        if (src[i] === "\\") i++;
+        i++;
+      }
+      i += d.length - 1;
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+function appendArgs(src, open, close, items) {
+  const inner = src.slice(open + 1, close - 1);
+  let end = close - 1;
+  while (end > open + 1 && /\s/.test(src[end - 1])) end--;
+  const multiline = inner.includes("\n");
+  const trailingComma = src[end - 1] === ",";
+  if (!multiline) {
+    const sep = end === open + 1 ? "" : trailingComma ? " " : ", ";
+    return src.slice(0, end) + sep + items.join(", ") + src.slice(end);
+  }
+  const lastLineStart = src.lastIndexOf("\n", end - 1) + 1;
+  const indent = /^\s*/.exec(src.slice(lastLineStart, end))[0];
+  const body = items.map((x) => `${indent}${x},`).join("\n");
+  return src.slice(0, end) + (trailingComma ? "" : ",") + "\n" + body + src.slice(end);
+}
+var ST_CALLS = /(^|\.)(SentenceTransformer|CrossEncoder|SparseEncoder)$/;
+function fixPythonCall(src, line, api, set2) {
+  const lines = src.split("\n");
+  const startOfLine = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
+  const name = api.split(".").pop();
+  const re = new RegExp(`\\b${name}\\s*\\(`, "g");
+  re.lastIndex = startOfLine;
+  const m = re.exec(src);
+  if (!m || m.index > startOfLine + (lines[line - 1]?.length ?? 0)) return { skipped: `could not find ${api}( at line ${line}` };
+  const open = m.index + m[0].length - 1;
+  const close = matchParen(src, open);
+  if (close < 0) return { skipped: "unbalanced call" };
+  const call = src.slice(open, close);
+  if (/\*\*\s*\w/.test(call)) return { skipped: "the call passes **kwargs; add code_revision where that dict is built" };
+  const items = [];
+  if (set2.revision && !/\brevision\s*=/.test(call.replace(/code_revision/g, ""))) items.push(`revision="${set2.revision}"`);
+  let out = src;
+  if (set2.codeRevision && !/code_revision/.test(call)) {
+    if (ST_CALLS.test(api)) {
+      for (const kw of ["model_kwargs", "config_kwargs"]) {
+        const k = new RegExp(`\\b${kw}\\s*=\\s*`).exec(call);
+        if (k) {
+          const at2 = open + k.index + k[0].length;
+          if (out[at2] !== "{") return { skipped: `${kw} is not a literal dict; add "code_revision": "${set2.codeRevision}" to it` };
+          out = out.slice(0, at2 + 1) + `"code_revision": "${set2.codeRevision}", ` + out.slice(at2 + 1);
+        } else items.push(`${kw}={"code_revision": "${set2.codeRevision}"}`);
+      }
+    } else items.push(`code_revision="${set2.codeRevision}"`);
+  }
+  if (!items.length && out === src) return { skipped: "already holds both" };
+  const close2 = matchParen(out, open);
+  return { src: items.length ? appendArgs(out, open, close2, items) : out };
+}
+function fixShellLine(src, line, set2) {
+  const lines = src.split("\n");
+  let end = line - 1;
+  while (end < lines.length - 1 && /\\\s*$/.test(lines[end])) end++;
+  const logical = lines.slice(line - 1, end + 1).join("\n");
+  const add = [];
+  if (set2.revision && !/--revision\b/.test(logical)) add.push(`--revision ${set2.revision}`);
+  if (set2.codeRevision && !/--code-revision\b/.test(logical)) add.push(`--code-revision ${set2.codeRevision}`);
+  if (!add.length) return { skipped: "already holds both" };
+  const l = lines[end];
+  const cm = /\s+#.*$/.exec(l);
+  const body = cm ? l.slice(0, cm.index) : l;
+  lines[end] = `${body.replace(/\s+$/, "")} ${add.join(" ")}${cm ? cm[0] : ""}`;
+  return { src: lines.join("\n") };
+}
+var NIST_MAP = {
+  security: ["NIST SP 800-218A PW.4.4 (verify integrity, provenance and security of acquired AI models; scan for malicious content before use)"],
+  behavior: ["NIST SP 800-218A PW.4.4 (verify acquired AI components, including configuration parameters, before use)"],
+  hygiene: ["NIST SP 800-218A PS.3.1 (version and track AI models in asset inventories)", "NIST AI 600-1 GV-1.6-003 (record versions of underlying models)"]
+};
+var CVE_OF = { "config-remote-attention": "CVE-2026-4372", "weights-pickle-only": "CVE-2025-32434", "weights-to-pickle": "CVE-2025-32434" };
+var purl = (id, sha) => `pkg:huggingface/${id}${sha ? `@${sha.toLowerCase()}` : ""}`;
+function scanBom(models, meta) {
+  const components = [];
+  const dependencies = [];
+  const vulnerabilities = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const m of models) {
+    const ref = purl(m.id, m.pinned ?? m.mainSha);
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    components.push({
+      "bom-ref": ref,
+      type: "machine-learning-model",
+      name: m.id,
+      version: m.pinned ?? (m.mainSha ? `main@${m.mainSha}` : "main"),
+      purl: ref,
+      externalReferences: [{ type: "distribution", url: `https://huggingface.co/${m.id}${m.pinned ? `/tree/${m.pinned}` : ""}` }],
+      properties: [
+        { name: "neurarch:pinned", value: m.pinned ? "true" : "false" },
+        ...m.mainSha ? [{ name: "neurarch:upstreamMain", value: m.mainSha }] : [],
+        ...m.sites.map((s2) => ({ name: "neurarch:callSite", value: s2 }))
+      ]
+    });
+    const deps = [];
+    for (const c of m.codeRepos ?? []) {
+      const cref = purl(c.id, c.sha);
+      deps.push(cref);
+      if (!seen.has(cref)) {
+        seen.add(cref);
+        components.push({ "bom-ref": cref, type: "library", name: c.id, version: c.sha ?? "main", purl: cref, description: "Python modules imported through auto_map from another repository", properties: [{ name: "neurarch:codeRevisionHeld", value: c.held ? "true" : "false" }] });
+      }
+    }
+    if (deps.length) dependencies.push({ ref, dependsOn: deps });
+    for (const f of m.findings) {
+      if (f.kind === "pin-current") continue;
+      const cve = CVE_OF[f.kind];
+      vulnerabilities.push({
+        "bom-ref": `${ref}#${f.kind}-${vulnerabilities.length}`,
+        id: cve ?? `NEURARCH-${f.kind}`,
+        source: cve ? { name: "NVD", url: `https://nvd.nist.gov/vuln/detail/${cve}` } : { name: "neurarch", url: "https://www.neurarch.com/changes/" },
+        ratings: [{ severity: f.severity === "high" ? "high" : f.severity === "medium" ? "medium" : "low", method: "other" }],
+        description: f.message,
+        ...f.fix ? { recommendation: f.fix } : {},
+        affects: [{ ref }],
+        properties: [{ name: "neurarch:lane", value: f.lane }, ...NIST_MAP[f.lane].map((v) => ({ name: "neurarch:maps-to", value: v })), ...f.url ? [{ name: "neurarch:evidence", value: f.url }] : []]
+      });
+    }
+  }
+  return {
+    bomFormat: "CycloneDX",
+    specVersion: "1.6",
+    serialNumber: meta.serial,
+    version: 1,
+    metadata: {
+      timestamp: meta.timestamp,
+      tools: { components: [{ type: "application", name: meta.tool, version: meta.version }] },
+      properties: [
+        { name: "neurarch:maps-to", value: "NIST SP 800-218A PS.3.2 (provenance data for all components, e.g. in an SBOM)" },
+        { name: "neurarch:maps-to", value: "NIST AI 600-1 GV-1.6-003 (inventory records versions of underlying models)" },
+        { name: "neurarch:note", value: "The NIST items are recommendations. This BOM is evidence toward them, not a certification. Lanes: security = code that runs on load or weights that can execute; behavior = what the model receives changed, not a vulnerability; hygiene = not pinned." }
+      ]
+    },
+    components,
+    dependencies,
+    vulnerabilities
+  };
+}
+
+// src/utils/policy/hostRetirements.ts
+var RETIREMENT_RECORD_URL = "https://www.neurarch.com/retirements/index.json";
+var HOST_LABEL = { together: "Together AI", tinker: "Tinker", openai: "OpenAI", anthropic: "Anthropic" };
+var RETIREMENT_SOURCES = {
+  together: "https://docs.together.ai/docs/deprecations.md",
+  tinker: "https://tinker-docs.thinkingmachines.ai/tinker/model-deprecations/",
+  openai: "https://developers.openai.com/api/docs/deprecations.md",
+  anthropic: "https://docs.claude.com/en/docs/about-claude/model-deprecations.md"
+};
+var API_HOSTS = ["openai", "anthropic"];
+var MONTHS = { january: "01", february: "02", march: "03", april: "04", may: "05", june: "06", july: "07", august: "08", september: "09", october: "10", november: "11", december: "12" };
+function isoDate(s2) {
+  const t = s2.replace(/\*/g, "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  const m = t.match(/^([A-Za-z]+)\.?\s+(\d{1,2}),\s*(\d{4})$/);
+  const month = m && (MONTHS[m[1].toLowerCase()] ?? Object.entries(MONTHS).find(([k]) => k.startsWith(m[1].toLowerCase()) && m[1].length >= 3)?.[1]);
+  if (m && month) return `${m[3]}-${month}-${m[2].padStart(2, "0")}`;
+  return null;
+}
+var cell = (s2) => s2.replace(/`/g, "").replace(/\\\*/g, "").trim();
+function parseTogether(md, source = RETIREMENT_SOURCES.together) {
+  const rows = [];
+  let service = null;
+  let hasReplacement = false;
+  for (const line of md.split("\n")) {
+    const h = line.match(/^(#{2,3})\s+(.+?)\s*$/);
+    if (h) {
+      const title = h[2].toLowerCase();
+      if (title === "scheduled deprecations" || title === "inference") service = "serverless inference";
+      else if (title === "fine-tuning") service = "fine-tuning";
+      else if (h[1] === "##" && title !== "deprecation history") service = null;
+      continue;
+    }
+    if (!service || !line.startsWith("|")) continue;
+    const cells = line.split("|").slice(1, -1).map(cell);
+    if (/^removal date$/i.test(cells[0] ?? "")) {
+      hasReplacement = /replacement/i.test(cells[2] ?? "");
+      continue;
+    }
+    const date = isoDate(cells[0] ?? "");
+    if (!date || !cells[1]) continue;
+    rows.push({ host: "together", service, model: cells[1], date, replacement: hasReplacement && cells[2] ? cells[2] : null, source });
+  }
+  return rows;
+}
+function parseTinker(html, source = RETIREMENT_SOURCES.tinker) {
+  const rows = [];
+  const text2 = (s2) => decodeEntities(stripTags(s2)).replace(/\s+/g, " ").trim();
+  for (const tr of html.match(/<tr[\s\S]*?<\/tr>/gi) ?? []) {
+    const cells = (tr.match(/<td[\s\S]*?<\/td>/gi) ?? []).map(text2);
+    if (cells.length < 2) continue;
+    const date = isoDate(cells[0]);
+    if (!date || !cells[1]) continue;
+    rows.push({ host: "tinker", service: "training and sampling", model: cells[1], date, replacement: cells[2] || null, source });
+  }
+  return rows;
+}
+function parseOpenAI(md, source = RETIREMENT_SOURCES.openai) {
+  const rows = [];
+  let on = false, replCol = -1;
+  for (const line of md.split("\n")) {
+    if (!line.startsWith("|")) {
+      on = false;
+      continue;
+    }
+    const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+    if (/^shutdown date$/i.test(cells[0] ?? "")) {
+      on = /^affected model/i.test(cells[1] ?? "");
+      replCol = cells.findIndex((c) => /recommended/i.test(c));
+      continue;
+    }
+    if (!on) continue;
+    const date = isoDate(cells[0] ?? "");
+    if (!date) continue;
+    const repl = replCol >= 0 ? (cells[replCol] ?? "").match(/`([^`]+)`/)?.[1] ?? null : null;
+    for (const m of (cells[1] ?? "").matchAll(/`([A-Za-z0-9][\w.:-]*)`/g)) rows.push({ host: "openai", service: "API", model: m[1], date, replacement: repl, source });
+  }
+  return rows;
+}
+function parseAnthropic(md, source = RETIREMENT_SOURCES.anthropic) {
+  const replacement = /* @__PURE__ */ new Map();
+  for (const line of md.split("\n")) {
+    const cells = line.startsWith("|") ? line.split("|").slice(1, -1).map((c) => c.replace(/`/g, "").trim()) : [];
+    if (cells.length >= 3 && isoDate(cells[0]) && /^claude-/.test(cells[1]) && /^claude-/.test(cells[2])) replacement.set(cells[1], cells[2]);
+  }
+  const rows = [];
+  let on = false;
+  for (const line of md.split("\n")) {
+    if (!line.startsWith("|")) {
+      on = false;
+      continue;
+    }
+    const cells = line.split("|").slice(1, -1).map((c) => c.replace(/`/g, "").trim());
+    if (/^api model name$/i.test(cells[0] ?? "")) {
+      on = true;
+      continue;
+    }
+    if (!on || !/^(deprecated|retired)$/i.test(cells[1] ?? "")) continue;
+    const date = isoDate(cells[3] ?? "");
+    if (!date || !/^claude-/.test(cells[0])) continue;
+    rows.push({ host: "anthropic", service: "API", model: cells[0], date, replacement: replacement.get(cells[0]) ?? null, source });
+  }
+  return rows;
+}
+function mergeRows(prior, fresh) {
+  const key = (r) => `${r.host}|${r.service}|${r.model.toLowerCase()}|${r.date}`;
+  const out = /* @__PURE__ */ new Map();
+  for (const r of prior) out.set(key(r), r);
+  for (const r of fresh) out.set(key(r), r);
+  return [...out.values()].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : key(a).localeCompare(key(b)));
+}
+var bareName = (s2) => s2.replace(/\s*\(.*?\)\s*/g, "").trim().toLowerCase();
+function retirementsFor(hubId, rows) {
+  const id = hubId.toLowerCase();
+  const name = id.split("/").pop() ?? id;
+  return rows.filter((r) => !API_HOSTS.includes(r.host) && (r.model.includes("/") ? r.model.toLowerCase() === id : bareName(r.model) === name));
+}
+function retirementFindings(hubId, rows, today2) {
+  return retirementsFor(hubId, rows).slice(0, 3).map((r) => {
+    const when = r.date >= today2 ? `removes it from ${r.service} on ${r.date}` : `removed it from ${r.service} on ${r.date}`;
+    return {
+      lane: "hygiene",
+      severity: "low",
+      kind: "host-retirement",
+      message: `${HOST_LABEL[r.host]} ${when}${r.model.includes("/") ? "" : ` (listed as ${r.model})`}. This matters if you fine-tune or serve it there; your own copy is unaffected.`,
+      ...r.replacement ? { fix: `the host suggests ${r.replacement}` } : {},
+      url: r.source.replace(/\.md$/, "")
+    };
+  });
+}
+function apiModelRefs(text2, known) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const lines = text2.split("\n");
+  const re = /["'`](?:(?:openai|anthropic|azure|bedrock)\/)?([A-Za-z0-9][\w.:-]{2,80})["'`]|\bmodel(?:_name)?\s*:\s*(?:(?:openai|anthropic|azure)\/)?([A-Za-z0-9][\w.:-]{2,80})\s*$/g;
+  lines.forEach((l, i) => {
+    for (const m of l.matchAll(re)) {
+      const id = m[1] ?? m[2];
+      if (id && known.has(id) && !seen.has(`${id}@${i}`)) {
+        seen.add(`${id}@${i}`);
+        out.push({ id, line: i + 1 });
+      }
+    }
+  });
+  return out;
+}
+function apiRetirementFindings(id, rows, today2) {
+  const r = rows.filter((x) => API_HOSTS.includes(x.host) && x.model === id).sort((a, b) => a.date < b.date ? -1 : 1)[0];
+  if (!r) return [];
+  const past = r.date < today2;
+  return [{
+    lane: "hygiene",
+    severity: past ? "medium" : "low",
+    kind: "api-retirement",
+    message: past ? `${HOST_LABEL[r.host]} retired ${id} on ${r.date}: calls to it fail.` : `${HOST_LABEL[r.host]} retires ${id} on ${r.date}; calls to it fail from then.`,
+    ...r.replacement ? { fix: `the host suggests ${r.replacement}` } : {},
+    url: r.source.replace(/\.md$/, "")
+  }];
+}
+
+// src/utils/policy/upstreamWatch.ts
+var WATCH_KINDS = [
+  "chat-template",
+  "weights",
+  "erased-commit",
+  "licence",
+  "remote-code",
+  "retirement",
+  "repository",
+  "structural",
+  "tokenizer",
+  "generation-defaults",
+  "new-commit"
+];
+var WATCH_KIND_LABEL = {
+  "chat-template": "chat template",
+  weights: "weights",
+  "erased-commit": "erased commit",
+  licence: "licence",
+  "remote-code": "remote code",
+  retirement: "host retirement",
+  repository: "repository owner",
+  structural: "config",
+  tokenizer: "tokenizer",
+  "generation-defaults": "generation defaults",
+  "new-commit": "new commit"
+};
+var KIND_RANK = Object.fromEntries(WATCH_KINDS.map((k, i) => [k, i]));
+var hit = (sha, pin) => !!sha && sha.toLowerCase().startsWith(pin.toLowerCase());
+var day = (iso) => iso.slice(0, 10);
+function changeKinds(c) {
+  if (c.formatOnly) return [];
+  const out = [];
+  if ((c.keys ?? []).some((k) => k.file === "weights" && k.key === "safetensors" && !k.formatOnly)) out.push("weights");
+  const verdict = c.templateRender?.verdict;
+  if (c.classes.includes("template") && verdict !== "cosmetic") out.push("chat-template");
+  for (const k of ["structural", "tokenizer", "generation-defaults"]) if (c.classes.includes(k)) out.push(k);
+  return [...new Set(out)].sort((a, b) => KIND_RANK[a] - KIND_RANK[b]);
+}
+function changeWhat(c, kinds) {
+  const v = c.templateRender?.verdict;
+  if (kinds.includes("chat-template") && v === "unrendered" && !/render/i.test(c.sentence)) return `${c.sentence} The template text changed; whether it renders a different prompt was not checked.`;
+  return c.sentence;
+}
+function watchEvents(r) {
+  const notes = [];
+  const events = [];
+  const mine = r.record.changes.filter((c) => c.id === r.id).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  let cut = null;
+  let rows;
+  if (r.since) {
+    cut = r.since;
+    rows = mine.filter((c) => c.date > r.since);
+  } else if (r.pinned) {
+    rows = recordedSince(r.record.changes, r.id, r.pinned, r.pinnedDate);
+    const at2 = mine.find((c) => hit(c.toSha, r.pinned));
+    cut = r.pinnedDate ?? at2?.date ?? null;
+    if (rows === null) notes.push(`The pinned commit ${r.pinned.slice(0, 12)} is not in the recorded history and the Hub gave no date for it, so recorded changes since it are not listed.`);
+  } else {
+    return { events: [], cut: null, notes: [`Not pinned to a commit, so there is nothing to compare against. Pin it first (npx neurarch pin-check prints the revision to add), or pass --since <date>.`] };
+  }
+  for (const c of rows ?? []) {
+    const kinds = changeKinds(c);
+    if (!kinds.length) continue;
+    events.push({ model: r.id, kind: kinds[0], kinds, date: c.date, what: changeWhat(c, kinds), source: c.commit ?? `https://huggingface.co/${r.id}/commits/main`, key: `change:${c.toSha ?? c.date}` });
+  }
+  const after = (d) => cut !== null && d > cut;
+  for (const l of r.record.lanes ?? []) {
+    if (l.id !== r.id || !after(l.date)) continue;
+    const kind = l.lane === "security" || l.kind.startsWith("remote-code") ? "remote-code" : l.kind === "licence" || l.kind === "licence-file" || l.kind === "gating" ? "licence" : null;
+    if (!kind) continue;
+    events.push({ model: r.id, kind, kinds: [kind], date: l.date, what: l.sentence, source: l.commit ?? `https://huggingface.co/${r.id}/commits/main`, key: `lane:${l.kind}:${l.toSha ?? l.date}` });
+  }
+  if (r.record.observations === void 0) notes.push("The published record has no observations field yet, so commits erased from main are not checked.");
+  for (const o of r.record.observations ?? []) {
+    if (o.id !== r.id) continue;
+    const yours = o.kind === "rewritten" && !!r.pinned && hit(o.lostSha, r.pinned);
+    if (!yours && !after(o.at)) continue;
+    if (o.kind === "rewritten") {
+      const what = yours ? `The commit you pin, ${o.lostSha.slice(0, 12)}, was at the head of main and is no longer in its history (seen ${day(o.at)}; main is now ${o.newSha.slice(0, 12)}). A load pinned to it may stop resolving, and the record holds the only copy of what it contained.` : `main was rewritten: the head ${o.lostSha.slice(0, 12)} the daily record saw is no longer in its history (seen ${day(o.at)}; main is now ${o.newSha.slice(0, 12)}).`;
+      events.push({ model: r.id, kind: "erased-commit", kinds: ["erased-commit"], date: o.at, what, source: `https://huggingface.co/${r.id}/commits/main`, key: `obs:rewritten:${o.lostSha}` });
+    } else if (o.kind === "owner") {
+      events.push({ model: r.id, kind: "repository", kinds: ["repository"], date: o.at, what: `The Hub now reports this repository as ${o.after.canonicalId} (owner ${o.after.author ?? "unknown"}), was ${o.before.canonicalId} (owner ${o.before.author ?? "unknown"}), seen ${day(o.at)}. Check who controls the name before moving the pin.`, source: `https://huggingface.co/${o.after.canonicalId}`, key: `obs:owner:${o.at}` });
+    } else if (o.kind === "gone") {
+      events.push({ model: r.id, kind: "repository", kinds: ["repository"], date: o.at, what: `The repository stopped answering (HTTP ${o.status}) on ${day(o.at)}. A deleted name can be registered again by someone else.`, source: `https://huggingface.co/${r.id}`, key: `obs:gone:${o.at}` });
+    }
+  }
+  for (const t of retirementsFor(r.id, r.retirements ?? [])) {
+    if (cut !== null && t.date < day(cut)) continue;
+    events.push({ model: r.id, kind: "retirement", kinds: ["retirement"], date: t.date, what: `${HOST_LABEL[t.host]} ${r.today && t.date < r.today ? "retired it from" : "retires it from"} ${t.service} on ${t.date}${t.replacement ? `; the host suggests ${t.replacement}` : ""}. Your own copy is unaffected; this matters if you fine-tune or serve it there.`, source: t.source.replace(/\.md$/, ""), key: `retire:${t.host}:${t.service}:${t.date}` });
+  }
+  const m = r.main;
+  if (r.pinned && m?.sha && !hit(m.sha, r.pinned) && (!m.lastModified || cut === null || m.lastModified > cut)) {
+    events.push({ model: r.id, kind: "new-commit", kinds: ["new-commit"], date: m.lastModified ?? cut ?? "", what: `main is at ${m.sha.slice(0, 12)}${m.lastModified ? `, committed ${day(m.lastModified)}` : ""}; you pin ${r.pinned.slice(0, 12)}. Run neurarch gate at ${m.sha.slice(0, 12)} before moving the pin.`, source: `https://huggingface.co/${r.id}/commits/main`, key: `main:${m.sha}` });
+  }
+  return { events: sortEvents(events), cut, notes };
+}
+function sortEvents(es) {
+  return [...es].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : KIND_RANK[a.kind] - KIND_RANK[b.kind] || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+function mergeEvents(lists) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const l of lists) for (const e of l) if (!seen.has(e.key)) seen.set(e.key, e);
+  return sortEvents([...seen.values()]);
+}
+function watchExitCode(events, failOn) {
+  if (!failOn.length) return 0;
+  const want = new Set(failOn);
+  return events.some((e) => e.kinds.some((k) => want.has(k))) ? 1 : 0;
+}
+function parseFailOn(v) {
+  const parts = v.split(",").map((s2) => s2.trim()).filter(Boolean);
+  if (!parts.length) return { error: "--fail-on needs a comma-separated list of kinds" };
+  const bad = parts.filter((p) => !WATCH_KINDS.includes(p));
+  if (bad.length) return { error: `--fail-on: unknown kind ${bad.join(", ")} (kinds: ${WATCH_KINDS.join(", ")})` };
+  return { kinds: parts };
+}
+var WATCH_LABEL = "neurarch-watch";
+var watchMarker = (model) => `<!-- neurarch-watch:${model} -->`;
+function watchIssueTitle(model, events) {
+  const kinds = [...new Set(events.flatMap((e) => e.kinds))].filter((k) => k !== "new-commit" || events.every((e) => e.kind === "new-commit"));
+  kinds.sort((a, b) => KIND_RANK[a] - KIND_RANK[b]);
+  const shown = kinds.slice(0, 2).map((k) => WATCH_KIND_LABEL[k]);
+  return `Upstream change: ${model} (${shown.join(", ")}${kinds.length > 2 ? `, +${kinds.length - 2} more` : ""})`;
+}
+function watchIssueBody(model, events, sites, record) {
+  const pins = [...new Set(sites.map((s2) => s2.pinned))];
+  const lines = [
+    watchMarker(model),
+    `\`neurarch watch\` compared the pin${pins.length === 1 ? "" : "s"} of [${model}](https://huggingface.co/${model}) in this repository against the upstream change record and found ${events.length} event${events.length === 1 ? "" : "s"} after the pinned commit.`,
+    "",
+    "### Pinned at",
+    "",
+    ...sites.map((s2) => `- \`${s2.site}\` at \`${s2.pinned.slice(0, 12)}\``),
+    "",
+    "### What changed upstream, newest first",
+    "",
+    "| Date | Kind | What changed | Source |",
+    "| --- | --- | --- | --- |",
+    ...events.map((e) => `| ${day(e.date)} | ${e.kinds.map((k) => WATCH_KIND_LABEL[k]).join(", ")} | ${mdCell(e.what)} | [link](${e.source}) |`),
+    "",
+    "### Next step",
+    "",
+    `Before you move the pin, run \`npx neurarch gate .\` with the new commit in place, so the scan, the serving check and the template check run at that commit. To see what the template does at both commits: \`npx neurarch template-check ${model} --from ${(pins[0] ?? "").slice(0, 12)}\`.`,
+    "",
+    `Read from ${record.url}. The daily record starts on ${record.startsOn}; earlier rows come from the model's Hub git history, where the Hub still has it, so a commit erased before ${record.startsOn} is not in it. This issue is updated in place on the next run and is never closed automatically.`
+  ];
+  return lines.join("\n") + "\n";
+}
+function planIssue(existing, model, title, body) {
+  const marker = watchMarker(model);
+  const mine = existing.filter((i) => (i.body ?? "").includes(marker)).sort((a, b) => b.number - a.number);
+  const open = mine.find((i) => i.state === "open");
+  if (open) return open.body === body && open.title === title ? { action: "unchanged", number: open.number } : { action: "update", number: open.number, title, body };
+  const closed = mine[0];
+  if (closed && closed.body === body) return { action: "unchanged", number: closed.number };
+  return { action: "create", title, body, ...closed ? { closed: closed.number } : {} };
+}
+
+// src/utils/policy/standing.ts
+var RECORD_STARTS_ON = "2026-10-18";
+var STANDING_WINDOW_DAYS = 30;
+var STANDING_TEXT_MODELS = 6;
+var SITE = "https://www.neurarch.com";
+var changesPageFor = (id) => `${SITE}/changes-feeds/models/${id}.html`;
+var day2 = (iso) => iso.slice(0, 10);
+var minusDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) - n * 864e5).toISOString().slice(0, 10);
+var idsOf = (m) => [.../* @__PURE__ */ new Set([m.id, ...m.hubId ? [m.hubId] : []])];
+function buildStanding(input) {
+  const { record, today: today2 } = input;
+  const from30 = minusDays(today2, STANDING_WINDOW_DAYS);
+  const models = input.models.map((m) => {
+    const base = { id: m.id, pinned: m.pinned, sites: m.sites, mainMoved: m.pinned && m.mainSha ? !m.mainSha.toLowerCase().startsWith(m.pinned.toLowerCase()) : null };
+    const window = m.pinned ? { kind: "since-pin", from: m.pinnedDate ? day2(m.pinnedDate) : null } : { kind: "last-days", days: STANDING_WINDOW_DAYS, from: from30 };
+    const notChecked = (reason, page2 = null) => ({ ...base, status: "not-checked", window, events: [], reason, page: page2 });
+    if (!record) return notChecked(`the change record could not be read${input.recordError ? ` (${input.recordError})` : ""}`);
+    const ids = idsOf(m);
+    const withRows = ids.find((id) => record.changes.some((c) => c.id === id) || (record.lanes ?? []).some((l) => l.id === id) || (record.observations ?? []).some((o) => o.id === id));
+    const listed = withRows ? void 0 : ids.find((id) => input.presence?.[id]?.state === "listed");
+    const rid = withRows ?? listed;
+    if (!rid) {
+      const unknown = ids.map((id) => input.presence?.[id]).find((p) => !p || p.state === "unknown");
+      if (unknown) return notChecked(`whether the change record tracks it could not be read (${unknown.state === "unknown" ? unknown.why : "not asked"})`);
+      const n = record.counts?.tracked;
+      return notChecked(`not in the change record${n ? ` (it tracks ${n} models daily)` : ""}`);
+    }
+    const page = changesPageFor(rid);
+    if (!withRows) return { ...base, status: "unchanged", window, events: [], page };
+    if (m.pinned && recordedSince(record.changes, rid, m.pinned, m.pinnedDate ?? void 0) === null) return notChecked(`the pinned commit ${m.pinned.slice(0, 12)} is not in the record and the Hub gave no date for it`, page);
+    const res = m.pinned ? watchEvents({ id: rid, pinned: m.pinned, pinnedDate: m.pinnedDate ?? void 0, main: null, record, retirements: [], today: today2 }) : watchEvents({ id: rid, since: from30, main: null, record, retirements: [], today: today2 });
+    const win = m.pinned ? { kind: "since-pin", from: res.cut ? day2(res.cut) : null } : window;
+    const events = res.events.filter((e) => e.kind !== "new-commit" && e.kind !== "retirement").map((e) => ({ date: e.date, kinds: e.kinds, what: e.what, source: e.source }));
+    const all = !m.pinned && !events.length ? watchEvents({ id: rid, since: "0000-01-01", main: null, record, retirements: [], today: today2 }).events.filter((e) => e.kind !== "new-commit" && e.kind !== "retirement") : [];
+    return { ...base, status: events.length ? "changed" : "unchanged", window: win, events, page, ...all.length ? { latest: day2(all[0].date) } : {} };
+  });
+  return { recordUrl: input.recordUrl, recordStartsOn: RECORD_STARTS_ON, windowDays: STANDING_WINDOW_DAYS, today: today2, recordRead: !!record, models };
+}
+function idsNeedingPresence(models, record) {
+  if (!record) return [];
+  const has = (id) => record.changes.some((c) => c.id === id) || (record.lanes ?? []).some((l) => l.id === id) || (record.observations ?? []).some((o) => o.id === id);
+  return [...new Set(models.filter((m) => !idsOf(m).some(has)).flatMap(idsOf))];
+}
+function eventsLine(es) {
+  const shown = es.slice(0, 3).map((e) => `${day2(e.date)} ${e.kinds.map((k) => WATCH_KIND_LABEL[k]).join(" + ")}`);
+  return `${shown.join("; ")}${es.length > 3 ? `; +${es.length - 3} more` : ""}`;
+}
+function standingText(s2, c = (_k, x) => x) {
+  const pinned = s2.models.filter((m) => m.pinned).length;
+  const out = [];
+  out.push(`  ${c("1", "Where you stand")}  ${s2.models.length} model${s2.models.length === 1 ? "" : "s"}, ${pinned} pinned to a commit  ${c("2", `record: ${s2.recordUrl.replace(/^https:\/\/www\./, "").replace(/\/index\.json$/, "/")} (daily since ${s2.recordStartsOn})`)}`);
+  if (!s2.models.length) {
+    out.push(`    ${c("2", "no Hugging Face model reference was found in these files")}`);
+    return out;
+  }
+  if (!s2.recordRead) {
+    out.push(`    ${c("33", "not checked")}: ${s2.models[0].reason}. Nothing about upstream changes is said below.`);
+  }
+  const rank = { changed: 0, unchanged: 1, "not-checked": 1 };
+  const ordered = s2.models.map((m, i) => [m, i]).sort((x, y) => rank[x[0].status] - rank[y[0].status] || x[1] - y[1]).map(([m]) => m);
+  for (const m of ordered.slice(0, STANDING_TEXT_MODELS)) {
+    const sites = `${m.sites.slice(0, 2).join(", ")}${m.sites.length > 2 ? ` +${m.sites.length - 2}` : ""}`;
+    const pin = m.pinned ? `@ ${m.pinned.slice(0, 12)}${m.mainMoved ? c("33", " (main has moved)") : m.mainMoved === false ? c("2", " (main is here)") : ""}` : c("33", "not pinned");
+    out.push(`    ${c("1", m.id)} ${pin}  ${c("2", sites)}`);
+    if (!s2.recordRead) continue;
+    if (m.status === "not-checked") {
+      out.push(`      ${c("33", "not checked")}: ${m.reason}`);
+      continue;
+    }
+    const span = m.window.kind === "since-pin" ? `since the pin${m.window.from ? ` (${m.window.from})` : ""}` : `in the last ${m.window.days} days`;
+    if (m.status === "unchanged") {
+      const early = m.window.kind === "since-pin" && m.window.from && m.window.from < s2.recordStartsOn;
+      out.push(`      ${c("32", "no recorded change")} ${span}${m.latest ? ` (latest ${m.latest})` : ""}; the daily record starts ${s2.recordStartsOn}${early ? ", earlier rows from Hub git history" : ""}`);
+      continue;
+    }
+    const lead = m.pinned ? `${m.events.length} recorded change${m.events.length === 1 ? "" : "s"} ${span}` : `${m.events.length} recorded change${m.events.length === 1 ? "" : "s"} ${span}, which an unpinned load picks up`;
+    out.push(`      ${c("33", lead)}: ${eventsLine(m.events)}`);
+    if (m.page) out.push(`      ${c("2", m.page)}`);
+  }
+  if (s2.models.length > STANDING_TEXT_MODELS) out.push(`    ${c("2", `+${s2.models.length - STANDING_TEXT_MODELS} more model${s2.models.length - STANDING_TEXT_MODELS === 1 ? "" : "s"}: neurarch status --json lists every one`)}`);
+  return out;
+}
+
+// src/utils/policy/modelAudit.ts
+var STRIP = /^(OPENAI_|AZURE_OPENAI_)|^MODELAUDIT_TRIAGE_/;
+function modelAuditEnv(env) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) if (v != null && !STRIP.test(k)) out[k] = v;
+  out.PROMPTFOO_DISABLE_TELEMETRY = "1";
+  out.NO_ANALYTICS = "1";
+  return out;
+}
+function modelAuditArgs(paths, opts) {
+  return ["scan", "--format", "json", "--no-cache", "--timeout", String(Math.max(1, Math.round(opts.timeoutSeconds))), ...opts.triageFlag === false ? [] : ["--no-triage"], "--", ...paths];
+}
+function parseModelAuditJson(stdout) {
+  const s2 = stdout.indexOf("{");
+  const e = stdout.lastIndexOf("}");
+  if (s2 < 0 || e <= s2) return null;
+  try {
+    const v = JSON.parse(stdout.slice(s2, e + 1));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+var isObj2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var sevOf = (v) => typeof v === "string" ? v.toLowerCase().split(".").pop() : void 0;
+var str3 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
+function incompleteWhy(d, depth = 0) {
+  if (!isObj2(d)) return null;
+  const reasons = Array.isArray(d.scan_outcome_reasons) ? d.scan_outcome_reasons.filter((r) => typeof r === "string" && r) : typeof d.scan_outcome_reasons === "string" && d.scan_outcome_reasons ? [d.scan_outcome_reasons] : [];
+  const reason = str3(d.scan_outcome_reason);
+  const said = str3(d.scan_outcome_message);
+  if (d.scan_outcome === "inconclusive" || d.analysis_incomplete === true || reason || reasons.length) {
+    return said ?? ([reason, ...reasons].filter(Boolean).join(", ") || "analysis incomplete");
+  }
+  if (d.hidden_pickle_coverage === "inconclusive") return "a pickle hidden in raw tensor bytes could not be ruled out (hidden_pickle_coverage: inconclusive)";
+  if (depth >= 4) return null;
+  const nested = Array.isArray(d.findings) ? d.findings : isObj2(d.findings) ? [d.findings] : [];
+  for (const f of nested) {
+    const w = incompleteWhy(f, depth + 1) ?? (isObj2(f) ? incompleteWhy(f.details, depth + 1) : null);
+    if (w) return w;
+  }
+  return null;
+}
+var runtimeVersionSkip = (r) => {
+  const d = r.details;
+  return sevOf(r.status) === "skipped" && isObj2(d) && d.runtime_version_known === false && d.runtime_cve_version_gate === "local_environment_only";
+};
+function readModelAuditReport(report, targets) {
+  if (!isObj2(report)) return { findings: [], notChecked: ["ModelAudit gave no report that could be read, so nothing it checks was checked."], filesScanned: null };
+  const byLongest = [...targets].sort((a, b) => b.path.length - a.path.length);
+  const targetOf = (loc) => loc ? byLongest.find((t) => loc === t.path || loc.startsWith(t.path + " ") || loc.startsWith(t.path + ":") || loc.startsWith(t.path + "/") || loc.startsWith(t.path + "(")) : void 0;
+  const where2 = (loc) => {
+    const t = targetOf(loc);
+    if (!t) return { file: loc ?? "an unnamed file" };
+    const rest = loc.slice(t.path.length).replace(/^[:/]/, "").trim();
+    const name = t.model ? `${t.model}@${(t.at ?? "").slice(0, 12)}: ${t.file}` : t.file;
+    return { file: rest ? `${name} ${/^\(.*\)$/.test(rest) ? rest : `(${rest})`}` : name, model: t.model };
+  };
+  const locOf = (r) => str3(r.location) ?? (isObj2(r.details) ? str3(r.details.path) ?? str3(r.details.file) : void 0);
+  const findings = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const r of Array.isArray(report.issues) ? report.issues : []) {
+    if (!isObj2(r)) continue;
+    const sev = sevOf(r.severity);
+    if (sev !== "critical" && sev !== "warning") continue;
+    const rule = str3(r.rule_code) ?? str3(r.type);
+    const w = where2(locOf(r));
+    const msg = str3(r.message) ?? "issue";
+    const key = `${rule}|${msg}|${w.file}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    findings.push({ source: "modelaudit", lane: "security", severity: sev === "critical" ? "high" : "medium", kind: `modelaudit:${rule ?? "issue"}`, message: `ModelAudit${rule ? ` ${rule}` : ""}: ${msg} (${w.file})${str3(r.why) ? `. ${str3(r.why)}` : ""}`, file: w.file, ...w.model ? { model: w.model } : {}, ...rule ? { rule } : {} });
+  }
+  const notChecked = [];
+  const gap = (file, why) => {
+    const s2 = `ModelAudit could not fully check ${file}: ${why}.`.replace(/\.\.$/, ".");
+    if (!notChecked.includes(s2)) notChecked.push(s2);
+  };
+  for (const list of [report.issues, report.checks]) for (const r of Array.isArray(list) ? list : []) {
+    if (!isObj2(r) || runtimeVersionSkip(r)) continue;
+    const why = incompleteWhy(r.details);
+    if (why) gap(where2(locOf(r)).file, why);
+  }
+  if (isObj2(report.file_metadata)) for (const [p, m] of Object.entries(report.file_metadata)) {
+    const why = incompleteWhy(m) ?? (isObj2(m) && m.scanner_reported_failure === true ? "its scanner reported a failure" : null);
+    if (why) gap(where2(p).file, why);
+  }
+  if (report.success === false && !notChecked.length && !findings.length) notChecked.push("ModelAudit reported its scan as unsuccessful without naming the file; treat what it scans as not checked.");
+  const filesScanned = typeof report.files_scanned === "number" ? report.files_scanned : null;
+  if (filesScanned === 0 && targets.length) notChecked.push(`ModelAudit scanned none of the ${targets.length} file${targets.length === 1 ? "" : "s"} it was given.`);
+  return { findings, notChecked, filesScanned };
+}
+var MODEL_ARTIFACT = /(\.(pkl|pickle|pt|pth|bin|ckpt|safetensors|gguf|ggml|onnx|h5|hdf5|keras|pb|tflite|joblib|dill|npy|npz|msgpack|flax|mar|nemo|pdparams|params|ptl|llamafile|7z)|(^|\/)(tokenizer_config\.json|chat_template\.jinja|chat_template\.json))$/i;
+function hubCacheDir(env, home) {
+  if (env.HF_HUB_CACHE) return env.HF_HUB_CACHE;
+  if (env.HUGGINGFACE_HUB_CACHE) return env.HUGGINGFACE_HUB_CACHE;
+  return `${env.HF_HOME ?? `${env.XDG_CACHE_HOME ?? `${home}/.cache`}/huggingface`}/hub`;
+}
+var hubRepoFolder = (id) => `models--${id.split("/").join("--")}`;
 export {
+  API_HOSTS,
+  ARCHIVED_ENGINES,
   BASELINE_PATH,
+  BENCHMARK_TOOLS,
   BUILTIN_PRESETS,
   CHANGE_FEEDS_URL,
   CHECKERS,
+  CODE_MAP_FILES,
   DEFAULT_WAIVER_DAYS,
+  ENGINE_RECORD_URL,
+  GATE_BOM_PROPERTIES,
+  GATE_OVERRIDE_REASON_MAX,
+  GATE_RECORD_SCHEMA,
+  GUIDELLM_REPORT_VERSIONS,
+  HOST_LABEL,
+  LEDGER_CSV_COLUMNS,
+  LEDGER_EXPORT_CAP,
+  LEDGER_RESULTS,
+  LIVE_WINDOW_DAYS,
+  MODEL_ARTIFACT,
+  NIM_CONFIG_DOC,
+  NIST_MAP,
+  NO_REPO,
+  OLLAMA_HUB_DOC,
+  OLLAMA_IMPORT_DOC,
   PIN_RULE_META,
   POLICY_FILE_NAMES,
   POLICY_SCHEMA,
+  RECORD_STARTS_ON,
   RENOVATE_PRESET_URL,
+  RETIREMENT_RECORD_URL,
+  RETIREMENT_SOURCES,
   RULE_RENAMES,
   SCHEMA_ID,
+  STANDING_TEXT_MODELS,
+  STANDING_WINDOW_DAYS,
+  VLLM_WRAPPER_FIX,
+  WATCH_KINDS,
+  WATCH_KIND_LABEL,
+  WATCH_LABEL,
   YAML_MODEL_KEYS,
+  acceleratorsIn,
+  adapterLayout,
   addDays,
   allLineHashes,
   anchorLine,
+  apiModelRefs,
+  apiRetirementFindings,
+  archivedEngineFinding,
+  archivedEnginesIn,
+  assessAdapter,
+  assessEngine,
+  assessRef,
+  attnRepoRefs,
+  auditPack,
+  auditPackReadme,
+  benchmarkJoin,
   budgetFindings,
+  buildGateRecord,
   buildSarif,
+  buildStanding,
   cardMatches,
+  changeKinds,
+  changesPageFor,
+  classifyEngineChange,
+  codeChanged,
+  codeMapFilesToRead,
+  engineChangesSince,
+  engineIn,
+  envPairs,
   evaluate,
+  familiesIn,
+  familyOf,
   findingFingerprint,
+  fixPythonCall,
+  fixShellLine,
   fromChangeGate,
   fromDataFit,
   fromLayout,
   fromLint,
   fromPinCheck,
   fromServe,
+  gateBom,
+  gateLedgerRow,
+  gateProcessExit,
+  gateSubjectFromEnv,
+  gateVerdict,
   globToRegExp,
+  guidellmOutcome,
+  hubCacheDir,
+  hubCommitUrl,
+  hubRepoFolder,
+  idsNeedingPresence,
+  inLedgerRange,
   isPinnedRevision,
   isValidDate,
+  isoDate,
   keysFor,
+  launchesIn,
+  launchesNotModelledIn,
+  ledgerCsv,
+  ledgerCsvRecord,
+  ledgerExportJson,
+  ledgerViewOf,
   levelFor,
   lineHash,
   loadPolicy,
+  loraModulePaths,
+  manifestPinFix,
   matchWaiver,
   memoryFindings,
   mergeBaseline,
+  mergeEvents,
+  mergeRows,
+  modelAuditArgs,
+  modelAuditEnv,
+  notModelledNotes,
+  ollamaHubRef,
+  outcomeRow,
+  overrideBy,
+  overrideReasonError,
+  parseAnthropic,
   parseChangedLines,
   parseCount,
+  parseEngineRelease,
+  parseFailOn,
   parseInlineWaivers,
+  parseLedgerRange,
+  parseModelAuditJson,
+  parseOpenAI,
   parsePolicyText,
   parsePresetRef,
+  parseTinker,
+  parseTogether,
   pinFileKind,
   pinSpelling,
+  planIssue,
+  pyStringConstants,
+  pythonGateLaunches,
   readBaseline,
+  readModelAuditReport,
   readPolicyDoc,
+  recordedSince,
+  refFileKind,
+  releaseVersion,
+  remoteCodeOf,
   renderPolicyText,
   resolveCard,
+  resolveGateSubject,
   resolveWaivers,
+  retirementFindings,
+  retirementsFor,
+  scanAdapterConfig,
+  scanBom,
+  scanConfigJson,
+  scanEnvModels,
+  scanExitCode,
+  scanManifestModels,
+  scanModelRefs,
+  scanModelfile,
+  scanNimModels,
   scanNotebook,
+  scanOciModelRefs,
   scanPins,
   scanPython,
   scanShell,
   scanYaml,
+  shellCommands,
+  sortEvents,
   stableHash,
+  standingText,
   today,
-  waiverKey
+  versionBefore,
+  waiverKey,
+  watchEvents,
+  watchExitCode,
+  watchIssueBody,
+  watchIssueTitle,
+  watchMarker,
+  weightFormat,
+  whatIsLive,
+  whatIsLiveText,
+  withCodeMaps,
+  withOverride,
+  yamlExecArray
 };
