@@ -9909,6 +9909,23 @@ function whatIsLiveText(view) {
 `;
 }
 
+// src/utils/policy/plainText.ts
+function stripTags(s2) {
+  let out = s2;
+  for (let i = 0; i < 8; i++) {
+    const next = out.replace(/<[^>]+>/g, "");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+function decodeEntities(s2) {
+  return s2.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+}
+function mdCell(s2) {
+  return s2.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
 // src/utils/policy/engineRecord.ts
 var ENGINE_LABEL2 = { vllm: "vLLM", sglang: "SGLang" };
 var FAMILIES = [
@@ -9970,7 +9987,7 @@ var MAX_TEXT = 240;
 var NUMBER_RANGE = new RegExp(`(\\d)\\s*[${String.fromCharCode(8211)}${String.fromCharCode(8212)}]\\s*(\\d)`, "g");
 var LONG_DASH = new RegExp(`\\s*[${String.fromCharCode(8211)}${String.fromCharCode(8212)}]\\s*`, "g");
 function plain(line) {
-  const s2 = line.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/<[^>]+>/g, "").replace(/[*`]+/g, "").replace(NUMBER_RANGE, "$1 to $2").replace(LONG_DASH, ", ").replace(/\s+/g, " ").replace(/^[\s:,;.]+|[\s:,;]+$/g, "").trim();
+  const s2 = stripTags(line.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")).replace(/[*`]+/g, "").replace(NUMBER_RANGE, "$1 to $2").replace(LONG_DASH, ", ").replace(/\s+/g, " ").replace(/^[\s:,;.]+|[\s:,;]+$/g, "").trim();
   return s2.length > MAX_TEXT ? `${s2.slice(0, MAX_TEXT - 3).replace(/\s+\S*$/, "")}...` : s2;
 }
 function releaseVersion(tag, name, body) {
@@ -10597,7 +10614,7 @@ function parseTogether(md, source = RETIREMENT_SOURCES.together) {
 }
 function parseTinker(html, source = RETIREMENT_SOURCES.tinker) {
   const rows = [];
-  const text2 = (s2) => s2.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+  const text2 = (s2) => decodeEntities(stripTags(s2)).replace(/\s+/g, " ").trim();
   for (const tr of html.match(/<tr[\s\S]*?<\/tr>/gi) ?? []) {
     const cells = (tr.match(/<td[\s\S]*?<\/td>/gi) ?? []).map(text2);
     if (cells.length < 2) continue;
@@ -10849,7 +10866,7 @@ function watchIssueBody(model, events, sites, record) {
     "",
     "| Date | Kind | What changed | Source |",
     "| --- | --- | --- | --- |",
-    ...events.map((e) => `| ${day(e.date)} | ${e.kinds.map((k) => WATCH_KIND_LABEL[k]).join(", ")} | ${e.what.replace(/\|/g, "\\|").replace(/\n/g, " ")} | [link](${e.source}) |`),
+    ...events.map((e) => `| ${day(e.date)} | ${e.kinds.map((k) => WATCH_KIND_LABEL[k]).join(", ")} | ${mdCell(e.what)} | [link](${e.source}) |`),
     "",
     "### Next step",
     "",

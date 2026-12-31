@@ -14,7 +14,7 @@ All notable changes to `neurarch-mcp` are documented here. The format follows
   says the prompt was not checked (neurarch #767).
 
 ### Changed
-- Vendored plan and policy bundles rebuilt from neurarch main 51d2e74c (the policy bundle had not been refreshed in 0.22.4 and moves several neurarch releases at once). Engine and verifier bundles are unchanged
+- Vendored plan and policy bundles rebuilt from neurarch main 2b72e734 (the policy bundle had not been refreshed in 0.22.4 and moves several neurarch releases at once). Engine and verifier bundles are unchanged
   from 0.22.4.
 
 ## [0.22.4] - 2026-12-06 (not published to npm; shipped as part of 0.22.5)
