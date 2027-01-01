@@ -64,11 +64,11 @@
     "node": ">=20"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^0.135.0",
-    "@modelcontextprotocol/client": "^2.3.1",
-    "@types/node": "^22.0.0",
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@types/node": "^26.6.11",
     "tsup": "^9.0.0",
-    "typescript": "^5.5.0",
+    "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   },
   "mcpName": "io.github.neurarch-ai/neurarch-mcp",
