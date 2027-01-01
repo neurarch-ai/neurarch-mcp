@@ -16832,8 +16832,8 @@ var vAtLeast = (v, w) => {
   }
   return true;
 };
-var ASSUMED_VLLM_VERSION = "0.32.0";
-var ASSUMED_SGLANG_VERSION = "0.5.22";
+var ASSUMED_VLLM_VERSION = "0.36.0";
+var ASSUMED_SGLANG_VERSION = "1.0.1";
 function vllmVersionDefaults(version, card, pp) {
   const v20 = vAtLeast(version, [0, 20, 0]);
   const v26 = vAtLeast(version, [0, 26, 0]);
