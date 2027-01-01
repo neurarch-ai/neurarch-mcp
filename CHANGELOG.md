@@ -4,15 +4,22 @@ All notable changes to `neurarch-mcp` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## [0.22.6] - 2026-12-31
+## [0.22.7] - 2026-12-31
 
 ### Changed
 - `check_serving_config` assumes vLLM 0.36.0 and SGLang 1.0.1 when the launch states no engine version (0.32.0
-  and 0.5.22 before), and carries those releases' own quantization tables. From 0.34 vLLM sizes the KV cache
-  after warmup, so with an assumed version the memory figure is the earlier estimate, reported as a floor with
-  `kv-sized-after-warmup` (neurarch #770, #779).
+  and 0.5.22 before). From 0.34 vLLM sizes the KV cache after warmup, so with an assumed version the memory
+  figure is the earlier estimate, reported as a floor with `kv-sized-after-warmup` (neurarch #779).
 - Vendored plan bundle rebuilt from neurarch main 151bf508. Engine, verifier and policy bundles are unchanged
   from 0.22.5.
+
+## [0.22.6] - 2026-12-31
+
+### Changed
+- `check_serving_config` carries the engine tables for vLLM 0.36.0 and SGLang 1.0.1 (quantization methods and
+  the GPU generation each needs). They are read when the launch states that engine version; with no version
+  stated this release still assumes vLLM 0.32.0 (neurarch #770).
+- Vendored plan bundle rebuilt from neurarch main f6219014.
 
 ## [0.22.5] - 2026-12-31
 
